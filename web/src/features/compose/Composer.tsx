@@ -1,0 +1,463 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import clsx from "clsx";
+import { ImagePlus, Plus, RotateCw, X } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
+import { useNavigate } from "react-router";
+
+import { ApiError, api, postPath, type PostView } from "../../api/client";
+import { Avatar } from "../../components/ui/Avatar";
+import { Button } from "../../components/ui/Button";
+import { Spinner } from "../../components/ui/Spinner";
+import { charCount } from "../../components/ui/TextField";
+import { useToast } from "../../components/ui/Toaster";
+import { useMe } from "../auth/session";
+import { refreshAfterPostChange } from "../posts/queries";
+import { AltTextDialog } from "./AltTextDialog";
+import { MAX_IMAGES, useImageDrafts, type DraftImage } from "./useImageDrafts";
+
+export const MAX_CHARS = 300;
+const MAX_POSTS = 25;
+const ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
+
+interface Snapshot {
+  text: string;
+  images: DraftImage[];
+}
+
+const EMPTY: Snapshot = { text: "", images: [] };
+
+let nextSegment = 1;
+const newSegment = () => `seg-${nextSegment++}`;
+
+export interface ComposerProps {
+  /** The post being replied to. */
+  replyTo?: PostView | null;
+  /** `page`: inline on a page (no thread builder until you start typing). `dialog`: inside the compose dialog. */
+  variant?: "page" | "dialog";
+  placeholder?: string;
+  autoFocus?: boolean;
+  onPosted?: (posts: PostView[]) => void;
+  /** Reports whether there's anything that would be lost on close. */
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+/**
+ * Writes a post, a reply, or a thread. Each segment of a thread is its own
+ * post (300 characters, up to 4 images); they're published together, in
+ * order, in one request.
+ */
+export function Composer({ replyTo, variant = "page", placeholder, autoFocus, onPosted, onDirtyChange }: ComposerProps) {
+  const me = useMe();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [segments, setSegments] = useState<string[]>(() => [newSegment()]);
+  const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  const [active, setActive] = useState(0);
+  const [errors, setErrors] = useState<Record<number, string>>({});
+  const [focused, setFocused] = useState(false);
+  const focusRequest = useRef<string | null>(null);
+
+  const drafts = segments.map((key) => snapshots[key] ?? EMPTY);
+  const dirty = drafts.some((d) => d.text.trim() !== "" || d.images.length > 0);
+  const uploading = drafts.some((d) => d.images.some((i) => i.status === "uploading"));
+  const failed = drafts.some((d) => d.images.some((i) => i.status === "failed"));
+  const invalid = drafts.some((d) => {
+    const length = charCount(d.text.trim());
+    return length > MAX_CHARS || (length === 0 && d.images.length === 0);
+  });
+
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+
+  const report = useCallback((key: string, snapshot: Snapshot) => {
+    setSnapshots((current) => ({ ...current, [key]: snapshot }));
+  }, []);
+
+  const publish = useMutation({
+    mutationFn: () =>
+      api.createPosts({
+        reply_to: replyTo?.id ?? null,
+        posts: drafts.map((d) => ({
+          body: d.text,
+          media: d.images.flatMap((i) => (i.media ? [{ id: i.media.id, alt: i.alt }] : [])),
+        })),
+      }),
+    onSuccess: ({ posts }) => {
+      refreshAfterPostChange(queryClient, me.profile.username);
+      const first = posts[0];
+      const message = replyTo ? "Reply sent" : posts.length > 1 ? "Thread posted" : "Posted";
+      toast(message, "success", first && !replyTo ? { label: "View", onClick: () => navigate(postPath(first)) } : undefined);
+      // Remount every segment: clears text and images.
+      setSegments([newSegment()]);
+      setSnapshots({});
+      setActive(0);
+      setErrors({});
+      onPosted?.(posts);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "validation") {
+        const byPost: Record<number, string> = {};
+        for (const field of error.fields) {
+          const match = /^posts\.(\d+)\./.exec(field.field);
+          byPost[match ? Number(match[1]) : 0] = field.message;
+        }
+        setErrors(byPost);
+      } else {
+        toast(error instanceof ApiError ? error.message : "Couldn't post. Try again.", "error");
+      }
+    },
+  });
+
+  const canPost = dirty && !invalid && !uploading && !failed && !publish.isPending;
+  const submit = () => canPost && publish.mutate();
+
+  function addSegment() {
+    if (segments.length >= MAX_POSTS) return;
+    const key = newSegment();
+    focusRequest.current = key;
+    setSegments((current) => [...current.slice(0, active + 1), key, ...current.slice(active + 1)]);
+    setActive(active + 1);
+  }
+
+  function removeSegment(index: number) {
+    const key = segments[index];
+    setSegments((current) => current.filter((_, i) => i !== index));
+    setSnapshots((current) => {
+      const next = { ...current };
+      if (key) delete next[key];
+      return next;
+    });
+    setActive(Math.max(0, index - 1));
+    focusRequest.current = segments[Math.max(0, index - 1)] ?? null;
+  }
+
+  const thread = segments.length > 1;
+  const activeDraft = drafts[active] ?? EMPTY;
+  const showToolbar = variant === "dialog" || focused || dirty;
+  const remaining = MAX_CHARS - charCount(activeDraft.text.trim());
+  const canAddSegment = activeDraft.text.trim() !== "" || activeDraft.images.length > 0;
+
+  return (
+    <div
+      className={clsx(variant === "page" && "border-b border-line")}
+      onFocus={() => setFocused(true)}
+      onKeyDown={(e: KeyboardEvent) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          submit();
+        }
+      }}
+    >
+      {replyTo && variant === "dialog" && <ReplyContext post={replyTo} />}
+
+      <div className={clsx("px-4 sm:px-6", variant === "dialog" ? "pt-4" : "pt-4")}>
+        {segments.map((key, index) => (
+          <Segment
+            key={key}
+            segmentKey={key}
+            index={index}
+            last={index === segments.length - 1}
+            thread={thread}
+            active={index === active}
+            placeholder={
+              index > 0 ? "Add another post" : (placeholder ?? (replyTo ? "Post your reply" : "What's happening?"))
+            }
+            autoFocus={(autoFocus && index === 0) || focusRequest.current === key}
+            error={errors[index]}
+            onActivate={() => setActive(index)}
+            onChange={report}
+            onRemove={index > 0 ? () => removeSegment(index) : undefined}
+            onReject={(message) => toast(message, "error")}
+            me={me.profile}
+          />
+        ))}
+      </div>
+
+      {showToolbar && (
+        <div className="flex items-center gap-1 px-3 pt-1 pb-3 pl-[68px] sm:pl-[76px]">
+          <ImagePicker segmentKey={segments[active] ?? ""} disabled={activeDraft.images.length >= MAX_IMAGES} />
+          <button
+            type="button"
+            onClick={addSegment}
+            disabled={!canAddSegment || segments.length >= MAX_POSTS}
+            title="Add another post to make a thread"
+            aria-label="Add another post"
+            className="icon-btn text-accent-ink disabled:text-faint"
+          >
+            <Plus className="size-5" strokeWidth={1.9} />
+          </button>
+
+          <div className="ml-auto flex items-center gap-4">
+            {activeDraft.text.trim() !== "" && (
+              <span
+                aria-live="polite"
+                aria-label={`${remaining} characters left`}
+                className={clsx(
+                  "font-mono text-[13px] tnum",
+                  remaining < 0 ? "text-danger" : remaining <= 20 ? "text-accent-ink" : "text-faint",
+                )}
+              >
+                {remaining}
+              </span>
+            )}
+            <Button size="sm" onClick={submit} disabled={!canPost} loading={publish.isPending}>
+              {replyTo ? "Reply" : thread ? "Post all" : "Post"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The parent post, compact, above a reply being written in the dialog. */
+function ReplyContext({ post }: { post: PostView }) {
+  return (
+    <div className="flex gap-3 px-4 pt-4 sm:px-6">
+      <div className="flex flex-col items-center">
+        <Avatar user={post.author} className="size-10" />
+        <span aria-hidden className="mt-1 w-0.5 flex-1 bg-line-strong" />
+      </div>
+      <div className="min-w-0 pb-4">
+        <p className="truncate text-[15px]">
+          <span className="font-semibold">{post.author.display_name}</span>{" "}
+          <span className="text-muted">@{post.author.username}</span>
+        </p>
+        <p className="mt-0.5 line-clamp-4 whitespace-pre-wrap break-words text-[15px]">{post.body || "Photo"}</p>
+        <p className="mt-2 text-[13px] text-muted">
+          Replying to <span className="text-accent-ink">@{post.author.username}</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- one post of the draft
+
+/** The file input lives outside the segment, so the toolbar can target the active one. */
+const pickers = new Map<string, (files: File[]) => void>();
+
+function ImagePicker({ segmentKey, disabled }: { segmentKey: string; disabled: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        disabled={disabled}
+        aria-label="Add images"
+        title="Add images"
+        className="icon-btn text-accent-ink disabled:text-faint"
+      >
+        <ImagePlus className="size-5" strokeWidth={1.8} />
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          pickers.get(segmentKey)?.(files);
+        }}
+      />
+    </>
+  );
+}
+
+interface SegmentProps {
+  segmentKey: string;
+  index: number;
+  last: boolean;
+  thread: boolean;
+  active: boolean;
+  placeholder: string;
+  autoFocus: boolean;
+  error?: string;
+  me: { username: string; display_name: string; avatar_url: string | null };
+  onActivate: () => void;
+  onChange: (key: string, snapshot: Snapshot) => void;
+  onRemove?: () => void;
+  onReject: (message: string) => void;
+}
+
+function Segment({
+  segmentKey,
+  index,
+  last,
+  thread,
+  active,
+  placeholder,
+  autoFocus,
+  error,
+  me,
+  onActivate,
+  onChange,
+  onRemove,
+  onReject,
+}: SegmentProps) {
+  const [text, setText] = useState("");
+  const { images, add, remove, retry, setAlt } = useImageDrafts(onReject);
+  const [editingAlt, setEditingAlt] = useState<DraftImage | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => onChange(segmentKey, { text, images }), [segmentKey, text, images, onChange]);
+
+  useEffect(() => {
+    pickers.set(segmentKey, add);
+    return () => {
+      pickers.delete(segmentKey);
+    };
+  }, [segmentKey, add]);
+
+  useEffect(() => {
+    if (autoFocus) textarea.current?.focus();
+  }, [autoFocus]);
+
+  // Grow with the text instead of scrolling inside a box.
+  useLayoutEffect(() => {
+    const element = textarea.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [text]);
+
+  const over = charCount(text.trim()) > MAX_CHARS;
+
+  function onPaste(event: ClipboardEvent) {
+    const files = [...event.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+    if (files.length > 0) {
+      event.preventDefault();
+      add(files);
+    }
+  }
+
+  function onDrop(event: DragEvent) {
+    event.preventDefault();
+    setDragging(false);
+    add([...event.dataTransfer.files]);
+  }
+
+  return (
+    <div
+      className={clsx("relative flex gap-3", !active && thread && "opacity-60 transition-opacity hover:opacity-100")}
+      onDragOver={(e) => {
+        if ([...e.dataTransfer.types].includes("Files")) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+    >
+      <div className="flex flex-col items-center">
+        <Avatar user={me} className="size-10" />
+        {thread && !last && <span aria-hidden className="mt-1 w-0.5 flex-1 bg-line-strong" />}
+      </div>
+
+      <div className={clsx("min-w-0 flex-1", !last && "pb-4")}>
+        <div className="flex items-start gap-2">
+          <textarea
+            ref={textarea}
+            value={text}
+            rows={1}
+            onFocus={onActivate}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={onPaste}
+            placeholder={placeholder}
+            aria-label={index === 0 ? "Post text" : `Post ${index + 1} text`}
+            aria-invalid={over || Boolean(error) || undefined}
+            className={clsx(
+              "min-h-10 w-full resize-none bg-transparent py-2 text-[18px] leading-[1.45] outline-none placeholder:text-faint",
+              over && "text-danger",
+            )}
+          />
+          {onRemove && (
+            <button type="button" onClick={onRemove} aria-label="Remove this post" className="icon-btn mt-0.5 size-8 shrink-0 text-muted">
+              <X className="size-4" strokeWidth={1.9} />
+            </button>
+          )}
+        </div>
+
+        {images.length > 0 && (
+          <ul className={clsx("mt-2 mb-2 grid gap-2", images.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
+            {images.map((image) => (
+              <li key={image.key} className="relative overflow-hidden rounded-md border border-line bg-surface">
+                <img
+                  src={image.preview}
+                  alt={image.alt}
+                  className={clsx("w-full object-cover", images.length === 1 ? "max-h-80" : "aspect-square")}
+                />
+                {image.status === "uploading" && (
+                  <span className="absolute inset-0 grid place-items-center bg-[#141413]/35">
+                    <Spinner className="size-5 text-white" />
+                  </span>
+                )}
+                {image.status === "failed" && (
+                  <button
+                    type="button"
+                    onClick={() => retry(image.key)}
+                    className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-[#141413]/70 px-4 text-center text-[13px] font-medium text-white"
+                  >
+                    <RotateCw className="size-4" strokeWidth={2} />
+                    {image.error} Tap to retry.
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => remove(image.key)}
+                  aria-label="Remove image"
+                  className="absolute top-2 right-2 grid size-8 place-items-center rounded-sm bg-[#141413]/75 text-white hover:bg-[#141413]"
+                >
+                  <X className="size-4" strokeWidth={2} />
+                </button>
+                {image.status !== "failed" && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingAlt(image)}
+                    className={clsx(
+                      "absolute bottom-2 left-2 rounded-sm px-2 py-1 font-mono text-[11px] font-medium",
+                      image.alt ? "bg-accent text-accent-fg" : "bg-[#141413]/75 text-white hover:bg-[#141413]",
+                    )}
+                  >
+                    {image.alt ? "ALT ✓" : "+ ALT"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {error && <p className="mb-2 text-[13px] font-medium text-danger">{error}</p>}
+        {dragging && (
+          <div aria-hidden className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-accent bg-accent-soft" />
+        )}
+      </div>
+
+      {editingAlt && (
+        <AltTextDialog
+          preview={editingAlt.preview}
+          initial={editingAlt.alt}
+          onSave={(alt) => {
+            setAlt(editingAlt.key, alt);
+            setEditingAlt(null);
+          }}
+          onClose={() => setEditingAlt(null)}
+        />
+      )}
+    </div>
+  );
+}

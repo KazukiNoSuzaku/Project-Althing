@@ -327,6 +327,22 @@ async fn timelines_page_with_a_cursor() {
         .json();
     assert_eq!(ids(&second), all[2..4]);
     let cursor = second["next_cursor"].as_str().expect("cursor");
+
+    // Profile timelines take the same paging parameters alongside `tab`.
+    let profile_page = app
+        .get("/api/v1/users/ada/posts?tab=posts&limit=2", None)
+        .await;
+    assert_eq!(
+        profile_page.status,
+        StatusCode::OK,
+        "{:?}",
+        profile_page.json()
+    );
+    assert_eq!(ids(&profile_page.json()), all[0..2]);
+    let bad = app.get("/api/v1/feed/latest?limit=lots", None).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.json()["error"]["code"], "bad_request");
+
     let last = app
         .get(
             &format!("/api/v1/feed/latest?limit=2&cursor={cursor}"),

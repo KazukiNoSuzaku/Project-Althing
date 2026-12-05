@@ -52,12 +52,13 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] Hourly cleanup of expired sessions
 
 ## Phase 2: Posts and the social graph
-- [ ] `posts`, `post_media`, `follows`, `blocks`, `mentions` migrations
-- [ ] Create, read, delete posts; replies; threads (chains of posts)
-- [ ] Image posts: up to 4 images, alt text, blurhash, size variants
-- [ ] Follow, unfollow, block; follower and following lists
-- [ ] Profile timeline (Posts, Replies, Media tabs)
-- [ ] UI: composer (character counter, image tray, thread builder), post card, post detail with threaded replies
+- [x] `posts`, `media`, `follows`, `blocks`, `mentions` migrations
+- [x] Create, read, delete posts; replies; threads (chains of posts). Deleted posts with replies stay as tombstones
+- [x] Image posts: up to 4 images, alt text, blurhash, two WebP size variants; large photos are shrunk in the browser by the WASM module first
+- [x] Follow, unfollow, block; follower and following lists (keyset pagination)
+- [x] Profile timeline (Posts, Replies, Media tabs)
+- [x] UI: composer (character counter, image tray with drag/paste, alt text, thread builder), post card, post page with conversation and replies
+- [x] Interim feeds until Phase 3: "For you" shows the latest posts, "Following" is a chronological pull query
 
 ## Phase 3: Feeds and engagement
 - [ ] Following feed: fan-out on read, keyset pagination

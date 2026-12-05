@@ -1,24 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CalendarDays, Link2, MapPin } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Ban, CalendarDays, Link2, MapPin } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 
-import { ApiError, api, type PublicProfile } from "../api/client";
+import { ApiError, api, type ProfileTab, type ProfileView } from "../api/client";
 import { HeaderTabs } from "../components/layout/PageHeader";
+import { PostFeed } from "../components/post/PostFeed";
 import { Avatar } from "../components/ui/Avatar";
 import { Button } from "../components/ui/Button";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { EmptyState } from "../components/ui/EmptyState";
+import { Menu, type MenuItem } from "../components/ui/Menu";
 import { Skeleton } from "../components/ui/Skeleton";
+import { useToast } from "../components/ui/Toaster";
 import { profileQueryKey, useMe } from "../features/auth/session";
+import { applyProfileUpdate, postKeys } from "../features/posts/queries";
 import { EditProfileDialog } from "../features/profile/EditProfileDialog";
+import { FollowButton } from "../features/social/FollowButton";
+import { compactNumber } from "../lib/time";
 
 const TABS = [
   { id: "posts", label: "Posts" },
   { id: "replies", label: "Replies" },
   { id: "media", label: "Media" },
-  { id: "likes", label: "Likes" },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
+] as const satisfies readonly { id: ProfileTab; label: string }[];
 
 export function ProfilePage() {
   const { username = "" } = useParams();
@@ -28,12 +33,10 @@ export function ProfilePage() {
   const query = useQuery({
     queryKey: profileQueryKey(username),
     queryFn: () => api.profile(username),
-    // Our own profile is already known: show it instantly.
-    initialData: isMe ? me.profile : undefined,
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
   });
 
-  const [tab, setTab] = useState<Tab>("posts");
+  const [tab, setTab] = useState<ProfileTab>("posts");
   const [editing, setEditing] = useState(false);
 
   if (query.error instanceof ApiError && query.error.status === 404) {
@@ -47,39 +50,70 @@ export function ProfilePage() {
   }
 
   const profile = query.data;
+  const hidden = profile && (profile.viewer.blocking || profile.viewer.blocked_by);
 
   return (
     <>
-      <ProfileTopBar title={profile?.display_name ?? `@${username}`} />
+      <ProfileTopBar
+        title={profile?.display_name ?? `@${username}`}
+        subtitle={profile && !hidden ? `${compactNumber(profile.posts_count)} ${profile.posts_count === 1 ? "post" : "posts"}` : undefined}
+      />
       {profile ? (
         <ProfileHeader
           profile={profile}
+          isMe={isMe}
           action={
             isMe ? (
               <Button variant="secondary" onClick={() => setEditing(true)}>
                 Edit profile
               </Button>
-            ) : null
+            ) : (
+              <div className="flex items-center gap-2">
+                <ProfileMenu profile={profile} />
+                <FollowButton username={profile.username} viewer={profile.viewer} />
+              </div>
+            )
           }
         />
       ) : (
         <ProfileHeaderSkeleton />
       )}
 
-      <div className="border-b border-line">
-        <HeaderTabs tabs={TABS} active={tab} onChange={setTab} />
-      </div>
-      <EmptyState
-        title={isMe ? "You haven't posted yet" : `@${profile?.username ?? username} hasn't posted yet`}
-        description={isMe ? "Your posts and replies will be listed here." : "Their posts and replies will be listed here."}
-      />
+      {profile?.viewer.blocking ? (
+        <BlockedNotice profile={profile} />
+      ) : profile?.viewer.blocked_by ? (
+        <EmptyState title={`@${profile.username} blocked you`} description="You can't follow them or see their posts." />
+      ) : (
+        <>
+          <div className="border-b border-line">
+            <HeaderTabs tabs={TABS} active={tab} onChange={setTab} />
+          </div>
+          <PostFeed
+            key={`${username}-${tab}`}
+            queryKey={postKeys.timeline(username, tab)}
+            fetchPage={(cursor) => api.userPosts(username, tab, cursor)}
+            empty={<TimelineEmpty tab={tab} isMe={isMe} username={profile?.username ?? username} />}
+          />
+        </>
+      )}
 
       {editing && <EditProfileDialog me={me} onClose={() => setEditing(false)} />}
     </>
   );
 }
 
-function ProfileTopBar({ title }: { title: string }) {
+function TimelineEmpty({ tab, isMe, username }: { tab: ProfileTab; isMe: boolean; username: string }) {
+  const who = isMe ? "You haven't" : `@${username} hasn't`;
+  const copy: Record<ProfileTab, [string, string]> = {
+    posts: [`${who} posted yet`, isMe ? "When you post, it shows up here." : "When they post, it shows up here."],
+    replies: [`${who} replied to anyone yet`, "Replies to other posts are listed here."],
+    media: [`${who} posted photos yet`, "Posts with images are collected here."],
+  };
+  const [title, description] = copy[tab];
+  return <EmptyState title={title} description={description} />;
+}
+
+function ProfileTopBar({ title, subtitle }: { title: string; subtitle?: string }) {
   const navigate = useNavigate();
   return (
     <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-bg px-2 sm:px-3">
@@ -91,15 +125,19 @@ function ProfileTopBar({ title }: { title: string }) {
       >
         <ArrowLeft className="size-5" strokeWidth={1.8} />
       </button>
-      <h1 className="truncate text-[19px] font-semibold tracking-[-0.025em]">{title}</h1>
+      <div className="min-w-0 leading-tight">
+        <h1 className="truncate text-[17px] font-semibold tracking-[-0.02em]">{title}</h1>
+        {subtitle && <p className="font-mono text-[12px] text-muted tnum">{subtitle}</p>}
+      </div>
     </div>
   );
 }
 
 const joinedFormat = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 
-function ProfileHeader({ profile, action }: { profile: PublicProfile; action: React.ReactNode }) {
+function ProfileHeader({ profile, isMe, action }: { profile: ProfileView; isMe: boolean; action: React.ReactNode }) {
   const websiteLabel = profile.website.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const hidden = profile.viewer.blocking || profile.viewer.blocked_by;
   return (
     <section>
       <div className="aspect-[3/1] bg-surface">
@@ -115,17 +153,22 @@ function ProfileHeader({ profile, action }: { profile: PublicProfile; action: Re
         </div>
         <div className="mt-4">
           <h2 className="text-[30px] leading-[1.05] font-semibold tracking-[-0.035em] break-words">{profile.display_name}</h2>
-          <p className="mt-1 text-[15px] text-muted">@{profile.username}</p>
+          <p className="mt-1 flex items-center gap-2 text-[15px] text-muted">
+            @{profile.username}
+            {profile.viewer.followed_by && !isMe && (
+              <span className="rounded-sm bg-surface px-1.5 py-0.5 text-[12px] font-medium text-muted">Follows you</span>
+            )}
+          </p>
         </div>
-        {profile.bio && <p className="mt-4 max-w-[58ch] whitespace-pre-line break-words">{profile.bio}</p>}
-        <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 pb-5 text-[14px] text-muted">
-          {profile.location && (
+        {!hidden && profile.bio && <p className="mt-4 max-w-[58ch] whitespace-pre-line break-words">{profile.bio}</p>}
+        <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-[14px] text-muted">
+          {!hidden && profile.location && (
             <li className="flex items-center gap-1.5">
               <MapPin className="size-[15px]" strokeWidth={1.7} />
               {profile.location}
             </li>
           )}
-          {profile.website && (
+          {!hidden && profile.website && (
             <li className="flex items-center gap-1.5">
               <Link2 className="size-[15px]" strokeWidth={1.7} />
               <a href={profile.website} target="_blank" rel="noopener noreferrer ugc" className="link">
@@ -138,8 +181,100 @@ function ProfileHeader({ profile, action }: { profile: PublicProfile; action: Re
             Joined {joinedFormat.format(profile.joined_at)}
           </li>
         </ul>
+        {!hidden && (
+          <div className="mt-4 flex gap-6 pb-5 text-[15px]">
+            <Stat to={`/${profile.username}/following`} value={profile.following_count} label="Following" />
+            <Stat
+              to={`/${profile.username}/followers`}
+              value={profile.followers_count}
+              label={profile.followers_count === 1 ? "Follower" : "Followers"}
+            />
+          </div>
+        )}
+        {hidden && <div className="pb-5" />}
       </div>
     </section>
+  );
+}
+
+function Stat({ to, value, label }: { to: string; value: number; label: string }) {
+  return (
+    <Link to={to} className="group">
+      <span className="font-mono font-semibold tnum">{compactNumber(value)}</span>{" "}
+      <span className="text-muted group-hover:text-fg group-hover:underline underline-offset-4">{label}</span>
+    </Link>
+  );
+}
+
+function useBlock(username: string) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: (block: boolean) => (block ? api.block(username) : api.unblock(username)),
+    onSuccess: (profile, block) => {
+      applyProfileUpdate(queryClient, profile);
+      void queryClient.invalidateQueries({ queryKey: postKeys.all });
+      toast(block ? `Blocked @${profile.username}` : `Unblocked @${profile.username}`);
+    },
+    onError: () => toast("Something went wrong. Try again.", "error"),
+  });
+}
+
+function ProfileMenu({ profile }: { profile: ProfileView }) {
+  const toast = useToast();
+  const block = useBlock(profile.username);
+  const [confirming, setConfirming] = useState(false);
+
+  const items: MenuItem[] = [
+    {
+      label: "Copy link to profile",
+      icon: Link2,
+      onSelect: async () => {
+        try {
+          await navigator.clipboard.writeText(`${window.location.origin}/${profile.username}`);
+          toast("Link copied");
+        } catch {
+          toast("Couldn't copy the link", "error");
+        }
+      },
+    },
+    profile.viewer.blocking
+      ? { label: `Unblock @${profile.username}`, icon: Ban, onSelect: () => block.mutate(false) }
+      : { label: `Block @${profile.username}`, icon: Ban, danger: true, onSelect: () => setConfirming(true) },
+  ];
+
+  return (
+    <>
+      <div className="rounded-md border border-line-strong">
+        <Menu label="More options" items={items} />
+      </div>
+      {confirming && (
+        <ConfirmDialog
+          title={`Block @${profile.username}?`}
+          description="They won't be able to follow you, reply to you or see your posts, and you won't see theirs. Follows between you are removed."
+          confirmLabel="Block"
+          danger
+          busy={block.isPending}
+          onConfirm={() => block.mutate(true, { onSettled: () => setConfirming(false) })}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function BlockedNotice({ profile }: { profile: ProfileView }) {
+  const block = useBlock(profile.username);
+  return (
+    <EmptyState
+      title={`You blocked @${profile.username}`}
+      description="You won't see their posts, and they can't follow you or see yours."
+      action={
+        <Button variant="secondary" loading={block.isPending} onClick={() => block.mutate(false)}>
+          Unblock
+        </Button>
+      }
+    />
   );
 }
 

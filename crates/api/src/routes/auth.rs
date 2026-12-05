@@ -5,7 +5,7 @@ use althing_domain::{
 use althing_storage::users::{CreateUserError, NewUser};
 use axum::{
     Router,
-    extract::{Query, State},
+    extract::State,
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
     routing::{get, post},
@@ -17,7 +17,10 @@ use crate::{
         AuthUser, clear_session_cookie, hash_password, hash_token, session_token, start_session,
         verify_password,
     },
-    dto::{ApiJson, CurrentUser, LoginRequest, SignupRequest, UsernameAvailability, UsernameQuery},
+    dto::{
+        ApiJson, ApiQuery, CurrentUser, LoginRequest, SignupRequest, UsernameAvailability,
+        UsernameQuery,
+    },
 };
 
 pub(crate) fn router() -> Router<AppState> {
@@ -127,7 +130,7 @@ async fn me(AuthUser { user }: AuthUser) -> ApiJson<CurrentUser> {
 /// `GET /auth/username-available?username=…` — live feedback while signing up.
 async fn username_available(
     State(state): State<AppState>,
-    Query(query): Query<UsernameQuery>,
+    ApiQuery(query): ApiQuery<UsernameQuery>,
 ) -> Result<ApiJson<UsernameAvailability>, ApiError> {
     let availability = match Username::parse(&query.username) {
         Err(error) => UsernameAvailability {

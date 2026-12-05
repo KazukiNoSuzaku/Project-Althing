@@ -13,12 +13,38 @@ import type { CurrentUser } from "./generated/CurrentUser";
 import type { FieldError } from "./generated/FieldError";
 import type { HealthResponse } from "./generated/HealthResponse";
 import type { LoginRequest } from "./generated/LoginRequest";
+import type { CreatedPosts } from "./generated/CreatedPosts";
+import type { CreatePostsRequest } from "./generated/CreatePostsRequest";
+import type { DraftPost } from "./generated/DraftPost";
+import type { ListedProfile } from "./generated/ListedProfile";
+import type { MediaView } from "./generated/MediaView";
+import type { PostPage } from "./generated/PostPage";
+import type { PostView } from "./generated/PostView";
+import type { ProfilePage } from "./generated/ProfilePage";
+import type { ProfileView } from "./generated/ProfileView";
 import type { PublicProfile } from "./generated/PublicProfile";
+import type { RelationshipView } from "./generated/RelationshipView";
+import type { ThreadView } from "./generated/ThreadView";
 import type { SignupRequest } from "./generated/SignupRequest";
 import type { UpdateProfileRequest } from "./generated/UpdateProfileRequest";
 import type { UsernameAvailability } from "./generated/UsernameAvailability";
 
-export type { CurrentUser, PublicProfile, SignupRequest, LoginRequest, UpdateProfileRequest };
+export type {
+  CurrentUser,
+  DraftPost,
+  ListedProfile,
+  LoginRequest,
+  MediaView,
+  PostPage,
+  PostView,
+  ProfilePage,
+  ProfileView,
+  PublicProfile,
+  RelationshipView,
+  SignupRequest,
+  ThreadView,
+  UpdateProfileRequest,
+};
 
 export class ApiError extends Error {
   constructor(
@@ -75,6 +101,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export type ImageSlot = "avatar" | "banner";
+export type ProfileTab = "posts" | "replies" | "media";
+export type FollowListKind = "followers" | "following";
+
+const enc = encodeURIComponent;
+
+/** `?cursor=…` when there is one. */
+function pageQuery(cursor: string | null | undefined, extra: Record<string, string> = {}): string {
+  const params = new URLSearchParams(extra);
+  if (cursor) params.set("cursor", cursor);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
 
 export const api = {
   health: () => request<HealthResponse>("GET", "/health"),
@@ -88,7 +126,7 @@ export const api = {
     request<UsernameAvailability>("GET", `/auth/username-available?username=${encodeURIComponent(username)}`),
 
   // users
-  profile: (username: string) => request<PublicProfile>("GET", `/users/${encodeURIComponent(username)}`),
+  profile: (username: string) => request<ProfileView>("GET", `/users/${enc(username)}`),
   updateProfile: (body: UpdateProfileRequest) => request<CurrentUser>("PATCH", "/users/me", body),
   uploadImage: (slot: ImageSlot, image: Blob) => {
     const form = new FormData();
@@ -96,4 +134,31 @@ export const api = {
     return request<CurrentUser>("POST", `/users/me/${slot}`, form);
   },
   removeImage: (slot: ImageSlot) => request<CurrentUser>("DELETE", `/users/me/${slot}`),
+
+  // social graph
+  follow: (username: string) => request<ProfileView>("POST", `/users/${enc(username)}/follow`),
+  unfollow: (username: string) => request<ProfileView>("DELETE", `/users/${enc(username)}/follow`),
+  block: (username: string) => request<ProfileView>("POST", `/users/${enc(username)}/block`),
+  unblock: (username: string) => request<ProfileView>("DELETE", `/users/${enc(username)}/block`),
+  followList: (username: string, kind: FollowListKind, cursor?: string | null) =>
+    request<ProfilePage>("GET", `/users/${enc(username)}/${kind}${pageQuery(cursor)}`),
+
+  // posts
+  uploadMedia: (image: Blob) => {
+    const form = new FormData();
+    form.append("file", image, "image");
+    return request<MediaView>("POST", "/media", form);
+  },
+  createPosts: (body: CreatePostsRequest) => request<CreatedPosts>("POST", "/posts", body),
+  deletePost: (id: string) => request<void>("DELETE", `/posts/${enc(id)}`),
+  thread: (id: string) => request<ThreadView>("GET", `/posts/${enc(id)}`),
+  userPosts: (username: string, tab: ProfileTab, cursor?: string | null) =>
+    request<PostPage>("GET", `/users/${enc(username)}/posts${pageQuery(cursor, { tab })}`),
+  latestFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/latest${pageQuery(cursor)}`),
+  followingFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/following${pageQuery(cursor)}`),
 };
+
+/** Link to a post's page. */
+export function postPath(post: { id: string; author: { username: string } }): string {
+  return `/${post.author.username}/post/${post.id}`;
+}

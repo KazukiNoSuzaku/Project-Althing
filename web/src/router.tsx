@@ -5,10 +5,12 @@ import { GuestOnly, RequireAuth } from "./features/auth/guards";
 import { LoginPage } from "./features/auth/LoginPage";
 import { SignupPage } from "./features/auth/SignupPage";
 import { ExplorePage } from "./pages/ExplorePage";
+import { FollowListPage } from "./pages/FollowListPage";
 import { HomePage } from "./pages/HomePage";
 import { MessagesPage } from "./pages/MessagesPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
+import { PostPage } from "./pages/PostPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SettingsPage } from "./pages/SettingsPage";
 
@@ -42,6 +44,9 @@ export const router = createBrowserRouter([
       { path: "messages", element: <MessagesPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: ":username", element: <ProfilePage /> },
+      { path: ":username/post/:postId", element: <PostPage /> },
+      { path: ":username/followers", element: <FollowListPage kind="followers" /> },
+      { path: ":username/following", element: <FollowListPage kind="following" /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

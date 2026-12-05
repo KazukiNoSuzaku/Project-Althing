@@ -4,13 +4,19 @@ import { Mark } from "./Logo";
 
 type Tone = "success" | "error" | "info";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface Toast {
   id: number;
   message: string;
   tone: Tone;
+  action?: ToastAction;
 }
 
-type ShowToast = (message: string, tone?: Tone) => void;
+type ShowToast = (message: string, tone?: Tone, action?: ToastAction) => void;
 
 const ToastContext = createContext<ShowToast | null>(null);
 
@@ -21,9 +27,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
 
-  const show = useCallback<ShowToast>((message, tone = "info") => {
+  const show = useCallback<ShowToast>((message, tone = "info", action) => {
     const id = nextId.current++;
-    setToasts((current) => [...current.slice(-2), { id, message, tone }]);
+    setToasts((current) => [...current.slice(-2), { id, message, tone, action }]);
     window.setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), DURATION_MS);
   }, []);
 
@@ -46,6 +52,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <Mark className="size-2" />
             )}
             {toast.message}
+            {toast.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  toast.action?.onClick();
+                  setToasts((current) => current.filter((t) => t.id !== toast.id));
+                }}
+                className="pointer-events-auto ml-3 font-semibold text-accent underline-offset-4 hover:underline"
+              >
+                {toast.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>

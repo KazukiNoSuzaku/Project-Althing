@@ -1,0 +1,90 @@
+import clsx from "clsx";
+import { MoreHorizontal, type LucideIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+
+export interface MenuItem {
+  label: string;
+  icon: LucideIcon;
+  onSelect: () => void;
+  danger?: boolean;
+}
+
+/**
+ * A "more" button with a small menu. Closes on outside click, Escape, or
+ * selection. Arrow keys move between items.
+ */
+export function Menu({ label, items, className }: { label: string; items: MenuItem[]; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    // Focus the first item so keyboard users can act straight away.
+    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    return () => document.removeEventListener("pointerdown", onPointer);
+  }, [open]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const options = [...(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === "ArrowDown" ? index + 1 : index - 1;
+    options[(next + options.length) % options.length]?.focus();
+  }
+
+  return (
+    <div ref={root} className={clsx("relative", className)} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}>
+      <button
+        ref={button}
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className="icon-btn size-9 text-muted hover:text-fg"
+      >
+        <MoreHorizontal className="size-[18px]" />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          className="enter absolute top-full right-0 z-30 mt-1 w-60 rounded-lg border border-line bg-elevated p-1"
+        >
+          {items.map(({ label: itemLabel, icon: Icon, onSelect, danger }) => (
+            <button
+              key={itemLabel}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onSelect();
+              }}
+              className={clsx(
+                "flex h-11 w-full items-center gap-3 rounded-sm px-3 text-left text-[15px] font-medium outline-none hover:bg-surface focus-visible:bg-surface",
+                danger && "text-danger",
+              )}
+            >
+              <Icon className="size-[18px]" strokeWidth={1.8} />
+              {itemLabel}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

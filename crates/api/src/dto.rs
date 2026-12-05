@@ -10,7 +10,10 @@ use althing_storage::{
     posts::{PostRecord, Thread},
     users::UserRecord,
 };
-use axum::{extract::FromRequest, response::IntoResponse};
+use axum::{
+    extract::{FromRequest, FromRequestParts},
+    response::IntoResponse,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -26,6 +29,11 @@ impl<T: Serialize> IntoResponse for ApiJson<T> {
         axum::Json(self.0).into_response()
     }
 }
+
+/// `axum::extract::Query`, but a bad query string produces our JSON error format.
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Query), rejection(ApiError))]
+pub struct ApiQuery<T>(pub T);
 
 // ---------------------------------------------------------------- errors
 

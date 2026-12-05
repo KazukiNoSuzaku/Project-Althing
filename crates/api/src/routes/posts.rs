@@ -10,7 +10,7 @@ use althing_storage::{
 };
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path, State},
     http::StatusCode,
     routing::{get, post},
 };
@@ -18,7 +18,10 @@ use axum::{
 use crate::{
     ApiError, AppState,
     auth::{AuthUser, MaybeAuthUser},
-    dto::{ApiJson, CreatePostsRequest, CreatedPosts, MediaView, PageQuery, PostPage, ThreadView},
+    dto::{
+        ApiJson, ApiQuery, CreatePostsRequest, CreatedPosts, MediaView, PageQuery, PostPage,
+        ThreadView,
+    },
     routes::read_upload,
 };
 
@@ -193,12 +196,14 @@ async fn delete_post(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// Not `#[serde(flatten)]` with `PageQuery`: flattening makes the query-string
+// decoder treat every value as a string, so `limit=2` would be rejected.
 #[derive(Debug, serde::Deserialize)]
 struct ProfileTimelineQuery {
     #[serde(default)]
     tab: ProfileTab,
-    #[serde(flatten)]
-    page: PageQuery,
+    cursor: Option<String>,
+    limit: Option<u32>,
 }
 
 #[derive(Debug, Default, Clone, Copy, serde::Deserialize)]
@@ -215,7 +220,7 @@ async fn user_posts(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
     Path(username): Path<String>,
-    Query(query): Query<ProfileTimelineQuery>,
+    ApiQuery(query): ApiQuery<ProfileTimelineQuery>,
 ) -> Result<ApiJson<PostPage>, ApiError> {
     let author = state
         .db()
@@ -228,14 +233,18 @@ async fn user_posts(
         ProfileTab::Replies => Timeline::AuthorReplies(&author.id),
         ProfileTab::Media => Timeline::AuthorMedia(&author.id),
     };
-    page(&state, &viewer, timeline, &query.page).await
+    let paging = PageQuery {
+        cursor: query.cursor,
+        limit: query.limit,
+    };
+    page(&state, &viewer, timeline, &paging).await
 }
 
 /// `GET /feed/following` — you and the accounts you follow, newest first.
 async fn following_feed(
     State(state): State<AppState>,
     AuthUser { user }: AuthUser,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<ApiJson<PostPage>, ApiError> {
     page(
         &state,
@@ -251,7 +260,7 @@ async fn following_feed(
 async fn latest_feed(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<ApiJson<PostPage>, ApiError> {
     page(&state, &viewer, Timeline::Latest, &query).await
 }

@@ -40,7 +40,6 @@ function useSessionStarted() {
   const navigate = useNavigate();
   return (user: CurrentUser, next: string) => {
     queryClient.setQueryData(meQueryKey, user);
-    queryClient.setQueryData(profileQueryKey(user.profile.username), user.profile);
     navigate(next, { replace: true });
   };
 }

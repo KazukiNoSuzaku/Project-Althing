@@ -3,7 +3,10 @@ import { useState } from "react";
 
 import { api } from "../api/client";
 import { HeaderTabs, PageHeader } from "../components/layout/PageHeader";
+import { PostFeed } from "../components/post/PostFeed";
 import { EmptyState } from "../components/ui/EmptyState";
+import { Composer } from "../features/compose/Composer";
+import { postKeys } from "../features/posts/queries";
 
 const FEED_TABS = [
   { id: "for-you", label: "For you" },
@@ -28,14 +31,29 @@ export function HomePage() {
       <PageHeader title="Home" trailing={import.meta.env.DEV ? <ServerStatus /> : undefined}>
         <HeaderTabs tabs={FEED_TABS} active={tab} onChange={changeTab} />
       </PageHeader>
-      <EmptyState
-        title={tab === "following" ? "No posts from people you follow" : "Nothing in your feed yet"}
-        description={
-          tab === "following"
-            ? "Follow people and their posts appear here, newest first."
-            : "Posts picked for you appear here once people start posting."
-        }
-      />
+      <div className="hidden sm:block">
+        <Composer />
+      </div>
+      {tab === "following" ? (
+        <PostFeed
+          key="following"
+          queryKey={postKeys.feed("following")}
+          fetchPage={api.followingFeed}
+          empty={
+            <EmptyState
+              title="No posts from people you follow"
+              description="Follow people and their posts appear here, newest first."
+            />
+          }
+        />
+      ) : (
+        <PostFeed
+          key="latest"
+          queryKey={postKeys.feed("latest")}
+          fetchPage={api.latestFeed}
+          empty={<EmptyState title="Nothing here yet" description="Be the first to post something." />}
+        />
+      )}
     </>
   );
 }

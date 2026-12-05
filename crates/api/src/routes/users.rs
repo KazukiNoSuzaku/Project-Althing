@@ -10,14 +10,16 @@ use althing_storage::{
 };
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path, State},
     routing::{get, patch, post},
 };
 
 use crate::{
     ApiError, AppState,
     auth::{AuthUser, MaybeAuthUser},
-    dto::{ApiJson, CurrentUser, PageQuery, ProfilePage, ProfileView, UpdateProfileRequest},
+    dto::{
+        ApiJson, ApiQuery, CurrentUser, PageQuery, ProfilePage, ProfileView, UpdateProfileRequest,
+    },
     routes::read_upload,
 };
 
@@ -148,7 +150,7 @@ async fn followers(
     state: State<AppState>,
     viewer: MaybeAuthUser,
     username: Path<String>,
-    query: Query<PageQuery>,
+    query: ApiQuery<PageQuery>,
 ) -> Result<ApiJson<ProfilePage>, ApiError> {
     follow_list(state, viewer, username, query, FollowList::Followers).await
 }
@@ -158,7 +160,7 @@ async fn following(
     state: State<AppState>,
     viewer: MaybeAuthUser,
     username: Path<String>,
-    query: Query<PageQuery>,
+    query: ApiQuery<PageQuery>,
 ) -> Result<ApiJson<ProfilePage>, ApiError> {
     follow_list(state, viewer, username, query, FollowList::Following).await
 }
@@ -167,7 +169,7 @@ async fn follow_list(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
     Path(username): Path<String>,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<PageQuery>,
     list: FollowList,
 ) -> Result<ApiJson<ProfilePage>, ApiError> {
     let user = find_user(&state, &username).await?;

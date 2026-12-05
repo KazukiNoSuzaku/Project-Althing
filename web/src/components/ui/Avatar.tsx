@@ -1,6 +1,8 @@
 import clsx from "clsx";
 
 /**
+ * Initials scale with the avatar (container query units), whatever its size.
+ *
  * Square avatars with a slight radius. Users without a photo get their
  * initials on a muted tone picked from their username (no rainbow).
  */
@@ -30,7 +32,7 @@ export function Avatar({ user, src, className }: AvatarProps) {
   return (
     <span
       className={clsx(
-        "relative inline-grid shrink-0 place-items-center overflow-hidden rounded-md font-semibold text-[#f7f6f3] select-none",
+        "@container relative inline-grid shrink-0 place-items-center overflow-hidden rounded-md font-semibold text-[#f7f6f3] select-none",
         className,
       )}
       style={url ? undefined : { backgroundColor: toneFor(user.username) }}
@@ -38,7 +40,7 @@ export function Avatar({ user, src, className }: AvatarProps) {
       {url ? (
         <img src={url} alt="" className="size-full object-cover" draggable={false} />
       ) : (
-        <span aria-hidden className="text-[0.38em] leading-none tracking-[-0.02em]">
+        <span aria-hidden className="text-[36cqw] leading-none tracking-[-0.02em]">
           {initials(user.display_name) || "?"}
         </span>
       )}

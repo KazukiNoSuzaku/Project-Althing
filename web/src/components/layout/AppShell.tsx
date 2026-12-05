@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 
 import { useLogout, useMe } from "../../features/auth/session";
+import { ComposeProvider, useCompose } from "../../features/compose/ComposeProvider";
 import { Avatar } from "../ui/Avatar";
 import { Mark, Wordmark } from "../ui/Logo";
 import { NAV_ITEMS, SETTINGS_ITEM, type NavItem } from "./navigation";
@@ -17,6 +18,14 @@ import { RightRail } from "./RightRail";
  *  ≥ 1280px  : 248px labelled nav + 640px content + 336px rail
  */
 export function AppShell() {
+  return (
+    <ComposeProvider>
+      <Shell />
+    </ComposeProvider>
+  );
+}
+
+function Shell() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-[1224px] justify-center">
       <a
@@ -46,6 +55,7 @@ function useNavItems(): NavItem[] {
 
 function SideNav() {
   const items = useNavItems();
+  const compose = useCompose();
   return (
     <header className="sticky top-0 hidden h-dvh w-[72px] shrink-0 flex-col py-4 sm:flex xl:w-[248px] xl:px-4">
       <NavLink to="/" aria-label="Althing, home" className="mb-6 flex h-10 items-center justify-center xl:justify-start xl:px-3">
@@ -60,7 +70,7 @@ function SideNav() {
           <NavLink
             key={label}
             to={to}
-            end={to === "/"}
+            end
             title={label}
             className={({ isActive }) =>
               clsx(
@@ -90,6 +100,7 @@ function SideNav() {
       <button
         type="button"
         aria-label="New post"
+        onClick={() => compose()}
         className="btn btn-primary mx-auto mt-6 w-11 px-0 xl:mx-0 xl:w-full"
       >
         <PenLine className="size-[18px] xl:hidden" strokeWidth={1.9} />
@@ -148,7 +159,7 @@ function AccountMenu() {
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-center gap-3 rounded-sm p-1.5 text-left transition-colors duration-150 hover:bg-surface xl:justify-start xl:px-2"
       >
-        <Avatar user={me.profile} className="size-9 text-base" />
+        <Avatar user={me.profile} className="size-9" />
         <span className="hidden min-w-0 flex-1 xl:block">
           <span className="block truncate text-[15px] leading-tight font-semibold">{me.profile.display_name}</span>
           <span className="block truncate text-[13px] text-muted">@{me.profile.username}</span>
@@ -186,7 +197,7 @@ function BottomTabBar() {
         {({ isActive }) => (
           <>
             {isActive && <span aria-hidden className="absolute inset-x-5 top-0 h-0.5 bg-accent" />}
-            <Avatar user={me.profile} className="size-7 text-xs" />
+            <Avatar user={me.profile} className="size-7" />
           </>
         )}
       </NavLink>
@@ -195,10 +206,12 @@ function BottomTabBar() {
 }
 
 function MobileComposeButton() {
+  const compose = useCompose();
   return (
     <button
       type="button"
       aria-label="New post"
+      onClick={() => compose()}
       className="btn btn-primary fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 size-14 px-0 sm:hidden"
     >
       <PenLine className="size-5" strokeWidth={1.9} />

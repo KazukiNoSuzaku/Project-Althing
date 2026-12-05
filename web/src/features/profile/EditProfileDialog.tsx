@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Camera, X } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
-import { ApiError, api, type CurrentUser } from "../../api/client";
+import { ApiError, api, type CurrentUser, type ProfileView } from "../../api/client";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { TextAreaField, TextField, charCount } from "../../components/ui/TextField";
@@ -113,7 +113,12 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
     },
     onSuccess: (user) => {
       queryClient.setQueryData(meQueryKey, user);
-      queryClient.setQueryData(profileQueryKey(user.profile.username), user.profile);
+      // Keep counts and relationship; replace the editable fields.
+      queryClient.setQueryData<ProfileView>(profileQueryKey(user.profile.username), (old) =>
+        old ? { ...old, ...user.profile } : old,
+      );
+      // Posts show the author's name and photo.
+      void queryClient.invalidateQueries({ queryKey: ["posts"] });
       toast("Profile saved", "success");
       onClose();
     },
@@ -196,7 +201,7 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
 
             {/* Profile photo */}
             <div className="relative -mt-12 ml-4 w-fit sm:ml-6">
-              <Avatar user={profile} src={preview("avatar")} className="size-24 rounded-lg border-4 border-bg text-5xl" />
+              <Avatar user={profile} src={preview("avatar")} className="size-24 rounded-lg border-4 border-bg" />
               <div className="absolute inset-1 flex items-center justify-center rounded-md bg-black/25">
                 <ImageButton label="Change profile photo" onClick={() => fileInputs.avatar.current?.click()}>
                   <Camera className="size-[18px]" strokeWidth={1.8} />
