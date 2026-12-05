@@ -4,4 +4,8 @@ import type { DraftPost } from "./DraftPost";
 /**
  * One post, or a thread of several, optionally replying to a post.
  */
-export type CreatePostsRequest = { reply_to: string | null, posts: Array<DraftPost>, };
+export type CreatePostsRequest = { reply_to: string | null, 
+/**
+ * Quote this post (embedded in the first post of the thread).
+ */
+quote_of: string | null, posts: Array<DraftPost>, };

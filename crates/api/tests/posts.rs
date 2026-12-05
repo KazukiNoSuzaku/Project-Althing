@@ -34,7 +34,7 @@ fn ids(page: &Value) -> Vec<String> {
         .as_array()
         .expect("items")
         .iter()
-        .map(|p| p["id"].as_str().expect("id").to_owned())
+        .map(|item| item["post"]["id"].as_str().expect("id").to_owned())
         .collect()
 }
 

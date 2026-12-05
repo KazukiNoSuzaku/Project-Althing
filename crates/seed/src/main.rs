@@ -1,0 +1,484 @@
+//! Fills an empty Althing database with a large, realistic dataset.
+//!
+//! ```text
+//! cargo run --release -p althing-seed -- --data-dir data            # 50k users, 1M posts
+//! cargo run --release -p althing-seed -- --data-dir data --users 5000 --posts 100000
+//! ```
+//!
+//! What "realistic" means here:
+//! * **Follower counts follow a power law.** Each follow picks its target by
+//!   a Zipf distribution over a popularity ranking, so a few accounts have
+//!   thousands of followers and most have a handful.
+//! * **Activity is skewed too.** Popular accounts post more, and how many
+//!   likes a post gets grows with its author's audience, with a long tail.
+//! * **Conversations look real.** About a fifth of posts are replies, mostly
+//!   to recent posts; some posts quote others; some mention or tag.
+//!
+//! Every account has the password `password123`. Log in as `demo` to see a
+//! following feed with about 150 accounts in it.
+//!
+//! The run is deterministic for a given `--seed`.
+
+mod text;
+
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use althing_domain::{time::now_ms, user::Password};
+use althing_storage::{Db, DbConfig, bulk::SqlValue, posts::Timeline};
+use anyhow::{Context, Result, bail};
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
+use rand_distr::{Distribution, LogNormal, Zipf};
+use ulid::Ulid;
+
+const PASSWORD: &str = "password123";
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Rows handed to the writer per transaction.
+const BATCH: usize = 25_000;
+
+struct Args {
+    data_dir: PathBuf,
+    users: usize,
+    posts: usize,
+    seed: u64,
+}
+
+fn parse_args() -> Result<Args> {
+    let mut args = Args {
+        data_dir: PathBuf::from("data"),
+        users: 50_000,
+        posts: 1_000_000,
+        seed: 42,
+    };
+    let mut iter = std::env::args().skip(1);
+    while let Some(flag) = iter.next() {
+        let mut value = || iter.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--data-dir" => args.data_dir = PathBuf::from(value()?),
+            "--users" => args.users = value()?.parse().context("--users must be a number")?,
+            "--posts" => args.posts = value()?.parse().context("--posts must be a number")?,
+            "--seed" => args.seed = value()?.parse().context("--seed must be a number")?,
+            "-h" | "--help" => {
+                println!(
+                    "althing-seed [--data-dir data] [--users 50000] [--posts 1000000] [--seed 42]"
+                );
+                std::process::exit(0);
+            }
+            other => bail!("unknown argument {other} (try --help)"),
+        }
+    }
+    if args.users < 200 {
+        bail!("--users must be at least 200");
+    }
+    Ok(args)
+}
+
+/// A generated post. References to other posts are indexes into the list.
+struct Post {
+    id: String,
+    author: u32,
+    body: String,
+    reply_to: Option<u32>,
+    root: u32,
+    quote_of: Option<u32>,
+    created_at: i64,
+    likes: u32,
+    reposts: u32,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = parse_args()?;
+    let (db, writer_task) = Db::open(&DbConfig {
+        path: args.data_dir.join("althing.db"),
+        read_pool_size: 4,
+    })
+    .await?;
+    let existing = db.count("SELECT COUNT(*) FROM users").await?;
+    if existing > 0 {
+        bail!(
+            "{} already has {existing} users; seed into an empty data directory",
+            args.data_dir.display()
+        );
+    }
+
+    // A large page cache for the writer: the like and repost indexes are
+    // written in random key order, which thrashes SQLite's 2 MB default.
+    db.execute_on_writer("PRAGMA cache_size = -524288").await?; // 512 MB
+
+    let started = Instant::now();
+    let mut rng = StdRng::seed_from_u64(args.seed);
+    let now = now_ms();
+    let n = args.users;
+
+    // ---------------------------------------------------------------- users
+    let phase = Instant::now();
+    let password_hash = althing_api::auth::hash_password(Password::parse_new(PASSWORD.into())?)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut user_ids = Vec::with_capacity(n);
+    let mut usernames = Vec::with_capacity(n);
+    let mut user_created = Vec::with_capacity(n);
+    let mut rows = Vec::with_capacity(BATCH);
+    for index in 0..n {
+        let created_at = now - rng.gen_range(100 * DAY_MS..400 * DAY_MS);
+        let id = ulid_at(&mut rng, created_at);
+        let first = text::FIRST_NAMES
+            .choose(&mut rng)
+            .copied()
+            .unwrap_or("alex");
+        let last = text::LAST_NAMES
+            .choose(&mut rng)
+            .copied()
+            .unwrap_or("smith");
+        let (username, display_name) = if index == 0 {
+            ("demo".to_owned(), "Demo Account".to_owned())
+        } else {
+            (
+                format!("{}{index}", first.to_lowercase()),
+                format!("{first} {last}"),
+            )
+        };
+        let bio = if rng.gen_bool(0.6) {
+            text::BIOS.choose(&mut rng).copied().unwrap_or_default()
+        } else {
+            ""
+        };
+        rows.push(vec![
+            SqlValue::from(id.clone()),
+            username.clone().into(),
+            format!("{username}@seed.althing.test").into(),
+            password_hash.clone().into(),
+            display_name.into(),
+            bio.into(),
+            created_at.into(),
+            created_at.into(),
+        ]);
+        user_ids.push(id);
+        usernames.push(username);
+        user_created.push(created_at);
+        if rows.len() == BATCH {
+            insert_users(&db, std::mem::take(&mut rows)).await?;
+        }
+    }
+    insert_users(&db, rows).await?;
+    report("users", n, phase.elapsed());
+
+    // ---------------------------------------------------------------- follows
+    // `rank[k]` is the k-th most popular account. Follow targets are drawn
+    // from a Zipf distribution over ranks: a power law of follower counts.
+    let phase = Instant::now();
+    let mut rank: Vec<u32> = (0..u32::try_from(n)?).collect();
+    rank.shuffle(&mut rng);
+    let popularity = Zipf::new(u64::try_from(n)?, 1.05)?;
+    let follows_per_user = LogNormal::new(3.0, 0.9)?; // median ≈ 20
+    let mut followers = vec![0u32; n];
+    let mut follow_rows = Vec::with_capacity(BATCH);
+    let mut total_follows = 0usize;
+    for follower in 0..n {
+        let wanted = if follower == 0 {
+            150
+        } else {
+            (follows_per_user.sample(&mut rng) as usize).clamp(1, 2_000)
+        };
+        let mut picked = HashSet::with_capacity(wanted);
+        let mut attempts = 0;
+        while picked.len() < wanted && attempts < wanted * 4 {
+            attempts += 1;
+            let target = rank[popularity.sample(&mut rng) as usize - 1] as usize;
+            if target != follower && picked.insert(target) {
+                followers[target] += 1;
+                let at = user_created[follower].max(user_created[target])
+                    + rng.gen_range(0..30 * DAY_MS);
+                follow_rows.push(vec![
+                    SqlValue::from(user_ids[follower].clone()),
+                    user_ids[target].clone().into(),
+                    at.min(now).into(),
+                ]);
+            }
+        }
+        total_follows += picked.len();
+        if follow_rows.len() >= BATCH {
+            db.bulk_insert(
+                "follows",
+                &["follower_id", "followee_id", "created_at"],
+                std::mem::take(&mut follow_rows),
+            )
+            .await?;
+        }
+    }
+    db.bulk_insert(
+        "follows",
+        &["follower_id", "followee_id", "created_at"],
+        follow_rows,
+    )
+    .await?;
+    report("follows", total_follows, phase.elapsed());
+
+    // ---------------------------------------------------------------- posts
+    // Generated in time order so replies and quotes point back in time.
+    let phase = Instant::now();
+    let activity = Zipf::new(u64::try_from(n)?, 0.7)?;
+    let engagement_noise = LogNormal::new(-1.3, 1.1)?;
+    let mut times: Vec<i64> = (0..args.posts)
+        .map(|_| now - rng.gen_range(0..90 * DAY_MS))
+        .collect();
+    times.sort_unstable();
+
+    let mut posts: Vec<Post> = Vec::with_capacity(args.posts);
+    let mut reply_counts = vec![0u32; args.posts];
+    let mut quote_counts = vec![0u32; args.posts];
+    for (index, created_at) in times.into_iter().enumerate() {
+        let author = rank[activity.sample(&mut rng) as usize - 1];
+        let roll: f64 = rng.r#gen();
+        let mut reply_to = None;
+        let mut quote_of = None;
+        if index > 0 && roll < 0.22 {
+            reply_to = Some(recent(&mut rng, index));
+        } else if index > 0 && roll < 0.25 {
+            quote_of = Some(recent(&mut rng, index));
+        }
+        if let Some(parent) = reply_to {
+            reply_counts[parent as usize] += 1;
+        }
+        if let Some(quoted) = quote_of {
+            quote_counts[quoted as usize] += 1;
+        }
+        let root = match reply_to {
+            Some(parent) => posts[parent as usize].root,
+            None => u32::try_from(index)?,
+        };
+        let mention = rng
+            .gen_bool(0.05)
+            .then(|| usernames[rank[popularity.sample(&mut rng) as usize - 1] as usize].as_str());
+        let body = text::post_body(&mut rng, mention);
+
+        // Reach grows with audience (sub-linearly), times a long-tailed draw.
+        let audience = f64::from(followers[author as usize] + 5);
+        let likes = (audience.powf(0.5) * engagement_noise.sample(&mut rng)) as u32;
+        let likes = likes.min(u32::try_from(n / 5)?);
+        let reposts = (f64::from(likes) * rng.gen_range(0.0..0.15)) as u32;
+
+        posts.push(Post {
+            id: ulid_at(&mut rng, created_at),
+            author,
+            body,
+            reply_to,
+            root,
+            quote_of,
+            created_at,
+            likes,
+            reposts,
+        });
+    }
+
+    let mut rows = Vec::with_capacity(BATCH);
+    for (index, post) in posts.iter().enumerate() {
+        rows.push(vec![
+            SqlValue::from(post.id.clone()),
+            user_ids[post.author as usize].clone().into(),
+            post.body.clone().into(),
+            post.reply_to.map(|p| posts[p as usize].id.clone()).into(),
+            posts[post.root as usize].id.clone().into(),
+            post.quote_of.map(|p| posts[p as usize].id.clone()).into(),
+            i64::from(reply_counts[index]).into(),
+            i64::from(post.likes).into(),
+            i64::from(post.reposts).into(),
+            i64::from(quote_counts[index]).into(),
+            post.created_at.into(),
+        ]);
+        if rows.len() == BATCH {
+            insert_posts(&db, std::mem::take(&mut rows)).await?;
+        }
+    }
+    insert_posts(&db, rows).await?;
+    report("posts", posts.len(), phase.elapsed());
+
+    // ---------------------------------------------------------------- likes and reposts
+    let phase = Instant::now();
+    let mut like_rows = Vec::with_capacity(BATCH);
+    let mut repost_rows = Vec::with_capacity(BATCH);
+    let (mut total_likes, mut total_reposts) = (0usize, 0usize);
+    for post in &posts {
+        for (count, rows) in [
+            (post.likes, &mut like_rows),
+            (post.reposts, &mut repost_rows),
+        ] {
+            let mut who = HashSet::with_capacity(count as usize);
+            while who.len() < count as usize {
+                who.insert(rng.gen_range(0..n));
+            }
+            for user in who {
+                let at = (post.created_at + rng.gen_range(0..2 * DAY_MS)).min(now);
+                rows.push(vec![
+                    SqlValue::from(ulid_at(&mut rng, at)),
+                    user_ids[user].clone().into(),
+                    post.id.clone().into(),
+                    at.into(),
+                ]);
+            }
+        }
+        total_likes += post.likes as usize;
+        total_reposts += post.reposts as usize;
+        if like_rows.len() >= BATCH {
+            insert_reactions(&db, "likes", std::mem::take(&mut like_rows)).await?;
+        }
+        if repost_rows.len() >= BATCH {
+            insert_reactions(&db, "reposts", std::mem::take(&mut repost_rows)).await?;
+        }
+    }
+    insert_reactions(&db, "likes", like_rows).await?;
+    insert_reactions(&db, "reposts", repost_rows).await?;
+    report("likes", total_likes, phase.elapsed());
+    println!("{:>12} reposts", group(total_reposts));
+
+    let phase = Instant::now();
+    db.execute_on_writer("ANALYZE").await?;
+    println!("{:>12} ANALYZE in {:.1?}", "", phase.elapsed());
+
+    // ---------------------------------------------------------------- summary
+    let mut sorted = followers.clone();
+    sorted.sort_unstable();
+    let pct = |p: f64| sorted[((sorted.len() - 1) as f64 * p) as usize];
+    println!("\nFollower counts (a power law):");
+    println!(
+        "  median {}   p90 {}   p99 {}   p99.9 {}   max {}",
+        pct(0.5),
+        pct(0.9),
+        pct(0.99),
+        pct(0.999),
+        sorted.last().copied().unwrap_or(0)
+    );
+    let mut top: Vec<(u32, usize)> = followers.iter().copied().zip(0..).collect();
+    top.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
+    let top: Vec<String> = top
+        .iter()
+        .take(5)
+        .map(|(count, user)| format!("@{} ({})", usernames[*user], group(*count as usize)))
+        .collect();
+    println!("  most followed: {}", top.join(", "));
+
+    // ---------------------------------------------------------------- feed latency
+    println!("\nFollowing feed, first page of 20 (fan-out on read):");
+    for (label, user) in [
+        ("@demo (150 follows)", 0usize),
+        ("median account", rank[n / 2] as usize),
+    ] {
+        let timing = time_feed(&db, &user_ids[user]).await?;
+        println!("  {label:<24} {timing}");
+    }
+
+    println!(
+        "\nDone in {:.1?}. Log in as demo / {PASSWORD} (every account uses that password).",
+        started.elapsed()
+    );
+    drop(db);
+    writer_task.shutdown(Duration::from_secs(30)).await;
+    Ok(())
+}
+
+/// A post index skewed towards the most recent ones (log-uniform distance),
+/// the way conversations cluster around new posts.
+fn recent(rng: &mut StdRng, index: usize) -> u32 {
+    let max_distance = (index as f64).ln();
+    let distance = rng.gen_range(0.0..=max_distance).exp() as usize;
+    u32::try_from(index.saturating_sub(distance.clamp(1, index))).unwrap_or(0)
+}
+
+/// A ULID whose timestamp is `at`, so IDs sort by the generated time.
+fn ulid_at(rng: &mut StdRng, at: i64) -> String {
+    Ulid::from_parts(u64::try_from(at).unwrap_or(0), rng.r#gen()).to_string()
+}
+
+async fn insert_users(db: &Db, rows: Vec<Vec<SqlValue>>) -> Result<()> {
+    db.bulk_insert(
+        "users",
+        &[
+            "id",
+            "username",
+            "email",
+            "password_hash",
+            "display_name",
+            "bio",
+            "created_at",
+            "updated_at",
+        ],
+        rows,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn insert_posts(db: &Db, rows: Vec<Vec<SqlValue>>) -> Result<()> {
+    db.bulk_insert(
+        "posts",
+        &[
+            "id",
+            "author_id",
+            "body",
+            "reply_to_id",
+            "root_id",
+            "quote_of_id",
+            "reply_count",
+            "like_count",
+            "repost_count",
+            "quote_count",
+            "created_at",
+        ],
+        rows,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn insert_reactions(db: &Db, table: &'static str, rows: Vec<Vec<SqlValue>>) -> Result<()> {
+    db.bulk_insert(table, &["id", "user_id", "post_id", "created_at"], rows)
+        .await?;
+    Ok(())
+}
+
+/// Median and p95 of 30 first-page loads of `user`'s following feed.
+async fn time_feed(db: &Db, user: &str) -> Result<String> {
+    let mut samples = Vec::with_capacity(30);
+    let mut items = 0;
+    for _ in 0..30 {
+        let started = Instant::now();
+        let page = db
+            .posts()
+            .timeline(user, Timeline::Following, None, 20)
+            .await?;
+        samples.push(started.elapsed());
+        items = page.entries.len();
+    }
+    samples.sort_unstable();
+    Ok(format!(
+        "median {:.2?}   p95 {:.2?}   ({items} items)",
+        samples[samples.len() / 2],
+        samples[samples.len() * 95 / 100]
+    ))
+}
+
+fn report(what: &str, count: usize, took: Duration) {
+    let rate = count as f64 / took.as_secs_f64().max(0.001);
+    println!(
+        "{:>12} {what:<8} in {took:>8.1?}  ({}/s)",
+        group(count),
+        group(rate as usize)
+    );
+}
+
+/// 1234567 → "1,234,567".
+fn group(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}

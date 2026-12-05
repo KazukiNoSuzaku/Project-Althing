@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, api, type PostView } from "../api/client";
 import { PageHeader } from "../components/layout/PageHeader";
 import { MediaGrid } from "../components/post/MediaGrid";
-import { PostActions, PostCard, PostMenu } from "../components/post/PostCard";
+import { PostActions, PostCard, PostMenu, Quote } from "../components/post/PostCard";
 import { FeedSkeleton } from "../components/post/PostFeed";
 import { RichText } from "../components/post/RichText";
 import { Avatar } from "../components/ui/Avatar";
@@ -121,21 +121,38 @@ function FocalPost({ post, connectTop, hasContinuation }: { post: PostView; conn
       )}
       {post.body && <RichText text={post.body} className="mt-3 text-[19px] leading-[1.45] tracking-[-0.005em] whitespace-pre-wrap break-words" />}
       {post.media.length > 0 && <MediaGrid media={post.media} className="mt-3" />}
+      <Quote post={post} className="mt-3" />
 
       <p className="mt-4 text-[14px] text-muted">
         <time dateTime={new Date(post.created_at).toISOString()} title={fullTimestamp(post.created_at)}>
           {postTimestamp(post.created_at)}
         </time>
       </p>
-      {post.reply_count > 0 && (
-        <p className="mt-3 border-t border-line py-3 text-[14px] text-muted">
-          <span className="font-mono font-semibold text-fg tnum">{compactNumber(post.reply_count)}</span>{" "}
-          {post.reply_count === 1 ? "reply" : "replies"}
-        </p>
-      )}
+      <PostStats post={post} />
       <div className="border-t border-line">
         <PostActions post={post} large />
       </div>
     </article>
+  );
+}
+
+/** "12 Replies  3 Reposts  1 Quote  48 Likes", only the ones that aren't zero. */
+function PostStats({ post }: { post: PostView }) {
+  const stats = [
+    [post.reply_count, "Reply", "Replies"],
+    [post.repost_count, "Repost", "Reposts"],
+    [post.quote_count, "Quote", "Quotes"],
+    [post.like_count, "Like", "Likes"],
+  ] as const;
+  const shown = stats.filter(([count]) => count > 0);
+  if (shown.length === 0) return null;
+  return (
+    <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-line py-3 text-[14px] text-muted">
+      {shown.map(([count, one, many]) => (
+        <span key={one}>
+          <span className="font-mono font-semibold text-fg tnum">{compactNumber(count)}</span> {count === 1 ? one : many}
+        </span>
+      ))}
+    </p>
   );
 }

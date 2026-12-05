@@ -61,10 +61,10 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] Interim feeds until Phase 3: "For you" shows the latest posts, "Following" is a chronological pull query
 
 ## Phase 3: Feeds and engagement
-- [ ] Following feed: fan-out on read, keyset pagination
-- [ ] Likes, reposts, quote posts, bookmarks; stored counters updated in the same transaction
-- [ ] Rust seed generator (~50k users, ~1M posts, follower counts following a power law)
-- [ ] UI: infinite scroll, optimistic like/repost/bookmark, double-tap to like, lightbox, share sheet
+- [x] Following feed: fan-out on read, keyset pagination
+- [x] Likes, reposts, quote posts, bookmarks; stored counters updated in the same transaction
+- [x] Rust seed generator (~50k users, ~1M posts, follower counts following a power law)
+- [x] UI: infinite scroll, optimistic like/repost/bookmark, double-tap to like, lightbox, share sheet
 
 ## Phase 4: Real-time
 - [ ] Outbox dispatcher worker; idempotent handlers

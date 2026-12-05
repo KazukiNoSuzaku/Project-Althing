@@ -5,9 +5,10 @@
 //! backend can't drift apart.
 
 use althing_storage::{
+    engagement::Engagement,
     graph::{ListedUser, Relationship},
     media::MediaRecord,
-    posts::{PostRecord, Thread},
+    posts::{FeedEntry, PostRecord, Thread},
     users::UserRecord,
 };
 use axum::{
@@ -251,12 +252,93 @@ pub struct PostView {
     pub root_id: String,
     #[ts(type = "number")]
     pub reply_count: i64,
+    #[ts(type = "number")]
+    pub like_count: i64,
+    #[ts(type = "number")]
+    pub repost_count: i64,
+    #[ts(type = "number")]
+    pub quote_count: i64,
+    /// The quoted post's ID. When set but `quote` is `null`, the quoted
+    /// post was deleted or can't be seen.
+    pub quote_of_id: Option<String>,
+    /// The quoted post (one level deep: its own `quote` is always `null`).
+    pub quote: Option<Box<PostView>>,
+    pub viewer: PostViewerState,
     /// Milliseconds since the Unix epoch.
     #[ts(type = "number")]
     pub created_at: i64,
     /// A deleted post kept as a placeholder because it has replies. Its
     /// body and media are empty.
     pub deleted: bool,
+}
+
+/// The viewer's own engagement with a post (all `false` when logged out).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export)]
+pub struct PostViewerState {
+    pub liked: bool,
+    pub reposted: bool,
+    pub bookmarked: bool,
+}
+
+/// Counters and the viewer's state after liking, reposting or bookmarking.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct EngagementView {
+    #[ts(type = "number")]
+    pub reply_count: i64,
+    #[ts(type = "number")]
+    pub like_count: i64,
+    #[ts(type = "number")]
+    pub repost_count: i64,
+    #[ts(type = "number")]
+    pub quote_count: i64,
+    pub viewer: PostViewerState,
+}
+
+impl From<Engagement> for EngagementView {
+    fn from(e: Engagement) -> Self {
+        Self {
+            reply_count: e.reply_count,
+            like_count: e.like_count,
+            repost_count: e.repost_count,
+            quote_count: e.quote_count,
+            viewer: PostViewerState {
+                liked: e.liked,
+                reposted: e.reposted,
+                bookmarked: e.bookmarked,
+            },
+        }
+    }
+}
+
+/// Who reposted a post that appears in a feed.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct RepostedBy {
+    pub username: String,
+    pub display_name: String,
+}
+
+/// One entry of a feed or timeline.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct FeedItem {
+    pub post: PostView,
+    /// Set when the post is shown because someone reposted it.
+    pub reposted_by: Option<RepostedBy>,
+}
+
+impl From<FeedEntry> for FeedItem {
+    fn from(entry: FeedEntry) -> Self {
+        Self {
+            post: entry.post.into(),
+            reposted_by: entry.reposted_by.map(|r| RepostedBy {
+                username: r.username,
+                display_name: r.display_name,
+            }),
+        }
+    }
 }
 
 impl From<PostRecord> for PostView {
@@ -275,6 +357,16 @@ impl From<PostRecord> for PostView {
             reply_to_username: post.reply_to_username,
             root_id: post.root_id,
             reply_count: post.reply_count,
+            like_count: post.like_count,
+            repost_count: post.repost_count,
+            quote_count: post.quote_count,
+            quote_of_id: post.quote_of_id,
+            quote: post.quote.map(|quote| Box::new(PostView::from(*quote))),
+            viewer: PostViewerState {
+                liked: post.liked,
+                reposted: post.reposted,
+                bookmarked: post.bookmarked,
+            },
             created_at: post.created_at,
             deleted: post.deleted_at.is_some(),
         }
@@ -285,11 +377,11 @@ fn views(posts: Vec<PostRecord>) -> Vec<PostView> {
     posts.into_iter().map(PostView::from).collect()
 }
 
-/// A page of posts, newest first.
+/// A page of a feed, newest first.
 #[derive(Debug, Serialize, TS)]
 #[ts(export)]
 pub struct PostPage {
-    pub items: Vec<PostView>,
+    pub items: Vec<FeedItem>,
     /// Pass as `cursor` to get the next page; `null` at the end.
     pub next_cursor: Option<String>,
 }
@@ -341,6 +433,9 @@ pub struct DraftPost {
 pub struct CreatePostsRequest {
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// Quote this post (embedded in the first post of the thread).
+    #[serde(default)]
+    pub quote_of: Option<String>,
     pub posts: Vec<DraftPost>,
 }
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, CalendarDays, Link2, MapPin } from "lucide-react";
+import { ArrowLeft, Ban, Bookmark, CalendarDays, Link2, MapPin } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -23,6 +23,7 @@ const TABS = [
   { id: "posts", label: "Posts" },
   { id: "replies", label: "Replies" },
   { id: "media", label: "Media" },
+  { id: "likes", label: "Likes" },
 ] as const satisfies readonly { id: ProfileTab; label: string }[];
 
 export function ProfilePage() {
@@ -64,9 +65,15 @@ export function ProfilePage() {
           isMe={isMe}
           action={
             isMe ? (
-              <Button variant="secondary" onClick={() => setEditing(true)}>
-                Edit profile
-              </Button>
+              <div className="flex items-center gap-2">
+                {/* The phone tab bar has no Bookmarks tab; this is the way in. */}
+                <Link to="/bookmarks" aria-label="Bookmarks" className="btn btn-secondary w-11 px-0 sm:hidden">
+                  <Bookmark className="size-[18px]" strokeWidth={1.8} />
+                </Link>
+                <Button variant="secondary" onClick={() => setEditing(true)}>
+                  Edit profile
+                </Button>
+              </div>
             ) : (
               <div className="flex items-center gap-2">
                 <ProfileMenu profile={profile} />
@@ -108,6 +115,7 @@ function TimelineEmpty({ tab, isMe, username }: { tab: ProfileTab; isMe: boolean
     posts: [`${who} posted yet`, isMe ? "When you post, it shows up here." : "When they post, it shows up here."],
     replies: [`${who} replied to anyone yet`, "Replies to other posts are listed here."],
     media: [`${who} posted photos yet`, "Posts with images are collected here."],
+    likes: [isMe ? "You haven't liked anything yet" : `@${username} hasn't liked anything yet`, "Liked posts are listed here, most recent first."],
   };
   const [title, description] = copy[tab];
   return <EmptyState title={title} description={description} />;

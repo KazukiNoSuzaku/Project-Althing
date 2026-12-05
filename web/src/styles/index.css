@@ -282,6 +282,26 @@ p {
   @apply animate-shake;
 }
 
+/* Like: the heart settles in from slightly small. Short and without overshoot. */
+@keyframes like-pop {
+  from { transform: scale(0.72); }
+  to { transform: scale(1); }
+}
+.like-pop {
+  animation: like-pop 220ms var(--ease-out);
+}
+
+/* Double-tap on a photo: a white heart blooms and fades. */
+@keyframes heart-burst {
+  0% { opacity: 0; transform: scale(0.6); }
+  25% { opacity: 1; transform: scale(1); }
+  70% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.08); }
+}
+.heart-burst {
+  animation: heart-burst 760ms var(--ease-out) forwards;
+}
+
 dialog::backdrop {
   background: var(--overlay);
   animation: fade-in 160ms var(--ease-out);

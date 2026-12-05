@@ -24,7 +24,7 @@ fn bodies(page: &Value) -> Vec<String> {
         .as_array()
         .expect("items")
         .iter()
-        .map(|p| p["body"].as_str().expect("body").to_owned())
+        .map(|item| item["post"]["body"].as_str().expect("body").to_owned())
         .collect()
 }
 

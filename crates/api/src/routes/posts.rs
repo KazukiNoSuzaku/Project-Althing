@@ -5,8 +5,9 @@ use althing_domain::{
 };
 use althing_media::{MAX_UPLOAD_BYTES, ProcessedImage};
 use althing_storage::{
+    engagement::{ReactError, Reaction},
     media::NewMedia,
-    posts::{CreatePostError, DeletePostError, NewPost, PostRecord, Timeline},
+    posts::{CreatePostError, DeletePostError, NewPost, Timeline},
 };
 use axum::{
     Router,
@@ -19,8 +20,8 @@ use crate::{
     ApiError, AppState,
     auth::{AuthUser, MaybeAuthUser},
     dto::{
-        ApiJson, ApiQuery, CreatePostsRequest, CreatedPosts, MediaView, PageQuery, PostPage,
-        ThreadView,
+        ApiJson, ApiQuery, CreatePostsRequest, CreatedPosts, EngagementView, MediaView, PageQuery,
+        PostPage, ThreadView,
     },
     routes::read_upload,
 };
@@ -33,6 +34,10 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/posts", post(create_posts))
         .route("/posts/{id}", get(get_thread).delete(delete_post))
+        .route("/posts/{id}/like", post(like).delete(unlike))
+        .route("/posts/{id}/repost", post(repost).delete(unrepost))
+        .route("/posts/{id}/bookmark", post(bookmark).delete(unbookmark))
+        .route("/bookmarks", get(bookmarks))
         .route("/users/{username}/posts", get(user_posts))
         .route("/feed/following", get(following_feed))
         .route("/feed/latest", get(latest_feed))
@@ -87,10 +92,10 @@ async fn create_posts(
             "A thread can have at most {MAX_POSTS_PER_THREAD} posts."
         )));
     }
-    if let Some(parent) = &request.reply_to
-        && parent.parse::<PostId>().is_err()
-    {
-        return Err(ApiError::NotFound("post"));
+    for id in [&request.reply_to, &request.quote_of].into_iter().flatten() {
+        if id.parse::<PostId>().is_err() {
+            return Err(ApiError::NotFound("post"));
+        }
     }
 
     // Validate every post up front so the composer can mark all problems.
@@ -135,13 +140,16 @@ async fn create_posts(
     let ids = state
         .db()
         .posts()
-        .create_thread(&user.id, request.reply_to, drafts)
+        .create_thread(&user.id, request.reply_to, request.quote_of, drafts)
         .await
         .map_err(|error| match error {
             CreatePostError::ParentNotFound => {
                 ApiError::Conflict("That post was deleted, so you can't reply to it.".into())
             }
             CreatePostError::Blocked => ApiError::Forbidden,
+            CreatePostError::QuoteNotFound => {
+                ApiError::Conflict("The post you're quoting is no longer available.".into())
+            }
             CreatePostError::MediaNotFound { post } => ApiError::field(
                 "media",
                 format!(
@@ -213,6 +221,7 @@ enum ProfileTab {
     Posts,
     Replies,
     Media,
+    Likes,
 }
 
 /// `GET /users/{username}/posts?tab=posts|replies|media&cursor=`
@@ -232,6 +241,7 @@ async fn user_posts(
         ProfileTab::Posts => Timeline::AuthorPosts(&author.id),
         ProfileTab::Replies => Timeline::AuthorReplies(&author.id),
         ProfileTab::Media => Timeline::AuthorMedia(&author.id),
+        ProfileTab::Likes => Timeline::AuthorLikes(&author.id),
     };
     let paging = PageQuery {
         cursor: query.cursor,
@@ -265,27 +275,87 @@ async fn latest_feed(
     page(&state, &viewer, Timeline::Latest, &query).await
 }
 
-/// Fetches one more post than asked for, to know whether there's a next page.
 async fn page(
     state: &AppState,
     viewer: &MaybeAuthUser,
     timeline: Timeline<'_>,
     query: &PageQuery,
 ) -> Result<ApiJson<PostPage>, ApiError> {
-    let limit = query.limit();
-    let mut posts: Vec<PostRecord> = state
+    let page = state
         .db()
         .posts()
-        .timeline(viewer.id(), timeline, query.cursor.as_deref(), limit + 1)
+        .timeline(
+            viewer.id(),
+            timeline,
+            query.cursor.as_deref(),
+            query.limit(),
+        )
         .await?;
-    let next_cursor = if posts.len() > limit as usize {
-        posts.truncate(limit as usize);
-        posts.last().map(|post| post.id.clone())
-    } else {
-        None
-    };
     Ok(ApiJson(PostPage {
-        items: posts.into_iter().map(Into::into).collect(),
-        next_cursor,
+        items: page.entries.into_iter().map(Into::into).collect(),
+        next_cursor: page.next_cursor,
     }))
+}
+
+/// `GET /bookmarks` — your saved posts, most recently saved first.
+async fn bookmarks(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    ApiQuery(query): ApiQuery<PageQuery>,
+) -> Result<ApiJson<PostPage>, ApiError> {
+    page(
+        &state,
+        &MaybeAuthUser(Some(user)),
+        Timeline::Bookmarks,
+        &query,
+    )
+    .await
+}
+
+macro_rules! reaction_handlers {
+    ($on:ident, $off:ident, $reaction:expr) => {
+        async fn $on(
+            state: State<AppState>,
+            auth: AuthUser,
+            id: Path<String>,
+        ) -> Result<ApiJson<EngagementView>, ApiError> {
+            react(state, auth, id, $reaction, true).await
+        }
+
+        async fn $off(
+            state: State<AppState>,
+            auth: AuthUser,
+            id: Path<String>,
+        ) -> Result<ApiJson<EngagementView>, ApiError> {
+            react(state, auth, id, $reaction, false).await
+        }
+    };
+}
+
+reaction_handlers!(like, unlike, Reaction::Like);
+reaction_handlers!(repost, unrepost, Reaction::Repost);
+reaction_handlers!(bookmark, unbookmark, Reaction::Bookmark);
+
+/// `POST` turns a reaction on, `DELETE` turns it off; both are idempotent
+/// and return the post's fresh counters.
+async fn react(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    Path(id): Path<String>,
+    reaction: Reaction,
+    on: bool,
+) -> Result<ApiJson<EngagementView>, ApiError> {
+    if id.parse::<PostId>().is_err() {
+        return Err(ApiError::NotFound("post"));
+    }
+    let engagement = state
+        .db()
+        .engagement()
+        .set(&user.id, &id, reaction, on)
+        .await
+        .map_err(|error| match error {
+            ReactError::NotFound => ApiError::NotFound("post"),
+            ReactError::Storage(error) => error.into(),
+        })?;
+    Ok(ApiJson(engagement.into()))
 }

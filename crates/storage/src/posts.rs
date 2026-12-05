@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// A post joined with what's needed to show it: author, the username it
-/// replies to, its reply count and its images.
+/// replies to, stored counters, the viewer's engagement, images and quote.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PostRecord {
     pub id: String,
@@ -32,9 +32,51 @@ pub struct PostRecord {
     pub author_display_name: String,
     pub author_avatar_path: Option<String>,
     pub reply_to_username: Option<String>,
+    pub quote_of_id: Option<String>,
     pub reply_count: i64,
+    pub like_count: i64,
+    pub repost_count: i64,
+    pub quote_count: i64,
+    /// The viewer's own engagement (all `false` when logged out).
+    pub liked: bool,
+    pub reposted: bool,
+    pub bookmarked: bool,
     #[sqlx(skip)]
     pub media: Vec<MediaRecord>,
+    /// The quoted post, if it exists and the viewer can see it. Quotes are
+    /// loaded one level deep (a quote inside a quote shows as a link).
+    #[sqlx(skip)]
+    pub quote: Option<Box<PostRecord>>,
+}
+
+/// An entry of a timeline: a post, possibly shown because someone reposted it.
+#[derive(Debug, Clone)]
+pub struct FeedEntry {
+    pub post: PostRecord,
+    pub reposted_by: Option<Reposter>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Reposter {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+}
+
+/// One page of a timeline. `next_cursor` is `None` at the end.
+#[derive(Debug, Clone)]
+pub struct TimelinePage {
+    pub entries: Vec<FeedEntry>,
+    pub next_cursor: Option<String>,
+}
+
+/// What a timeline query selects before posts are loaded: which post, its
+/// position in the list, and who reposted it (for repost entries).
+#[derive(Debug, sqlx::FromRow)]
+struct FeedKey {
+    post_id: String,
+    sort_key: String,
+    reposter_id: Option<String>,
 }
 
 /// One post of a thread being written.
@@ -62,13 +104,18 @@ pub struct Thread {
 /// Which posts a timeline shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timeline<'a> {
-    /// A profile's top-level posts.
+    /// A profile's top-level posts and reposts.
     AuthorPosts(&'a str),
     /// A profile's replies.
     AuthorReplies(&'a str),
     /// A profile's posts with images.
     AuthorMedia(&'a str),
-    /// The viewer's and followed accounts' posts, plus replies within that circle.
+    /// Posts a profile liked, most recently liked first.
+    AuthorLikes(&'a str),
+    /// The viewer's bookmarks, most recently saved first.
+    Bookmarks,
+    /// Posts and reposts from the viewer and the accounts they follow, plus
+    /// replies within that circle.
     Following,
     /// Every top-level post, newest first.
     Latest,
@@ -82,6 +129,8 @@ pub enum CreatePostError {
     Blocked,
     #[error("an image in post {post} wasn't found")]
     MediaNotFound { post: usize },
+    #[error("the quoted post doesn't exist")]
+    QuoteNotFound,
     #[error(transparent)]
     Storage(#[from] StorageError),
 }
@@ -101,8 +150,11 @@ pub enum DeletePostError {
 const POST_SELECT: &str = "\
     SELECT p.id, p.author_id, p.body, p.reply_to_id, p.root_id, p.created_at, p.deleted_at, \
            u.username AS author_username, u.display_name AS author_display_name, \
-           u.avatar_path AS author_avatar_path, pu.username AS reply_to_username, \
-           (SELECT COUNT(*) FROM posts r WHERE r.reply_to_id = p.id AND r.deleted_at IS NULL) AS reply_count \
+           u.avatar_path AS author_avatar_path, pu.username AS reply_to_username, p.quote_of_id, \
+           p.reply_count, p.like_count, p.repost_count, p.quote_count, \
+           EXISTS (SELECT 1 FROM likes l WHERE l.user_id = ?1 AND l.post_id = p.id) AS liked, \
+           EXISTS (SELECT 1 FROM reposts r WHERE r.user_id = ?1 AND r.post_id = p.id) AS reposted, \
+           EXISTS (SELECT 1 FROM bookmarks k WHERE k.user_id = ?1 AND k.post_id = p.id) AS bookmarked \
     FROM posts p \
     JOIN users u ON u.id = p.author_id \
     LEFT JOIN posts pp ON pp.id = p.reply_to_id \
@@ -146,11 +198,21 @@ impl Posts<'_> {
             .fetch_optional(self.db.read())
             .await?;
         let Some(post) = post else { return Ok(None) };
-        Ok(self.with_media(vec![post]).await?.pop())
+        Ok(self.hydrate(viewer, vec![post]).await?.pop())
     }
 
     /// Several posts by ID, in the order given (missing ones skipped).
     pub async fn get_many(
+        &self,
+        viewer: &str,
+        ids: &[String],
+    ) -> Result<Vec<PostRecord>, StorageError> {
+        let ordered = self.fetch_many(viewer, ids).await?;
+        self.hydrate(viewer, ordered).await
+    }
+
+    /// Posts by ID in the order given, without media or quotes.
+    async fn fetch_many(
         &self,
         viewer: &str,
         ids: &[String],
@@ -172,8 +234,7 @@ impl Posts<'_> {
             .into_iter()
             .map(|post| (post.id.clone(), post))
             .collect();
-        let ordered = ids.iter().filter_map(|id| by_id.remove(id)).collect();
-        self.with_media(ordered).await
+        Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
     }
 
     /// A post with its ancestors, the author's continuation and its replies.
@@ -249,7 +310,7 @@ impl Posts<'_> {
         all.push(post);
         all.extend(continuation);
         all.extend(replies);
-        let mut all = self.with_media(all).await?.into_iter();
+        let mut all = self.hydrate(viewer, all).await?.into_iter();
 
         let ancestors = all.by_ref().take(n_ancestors).collect();
         let Some(post) = all.next() else {
@@ -265,45 +326,176 @@ impl Posts<'_> {
         }))
     }
 
-    /// A page of a timeline, newest first. `before` is the last post ID of
-    /// the previous page.
+    /// A page of a timeline, newest first. `before` is the previous page's
+    /// `next_cursor`.
+    ///
+    /// Two steps: a cheap query picks the entries' keys (merging posts with
+    /// reposts, each side read newest-first from its own index), then the
+    /// posts are loaded in one batch. Posts that turn out hidden or deleted
+    /// are dropped from the page, but the cursor still moves past them.
     pub async fn timeline(
         &self,
         viewer: &str,
         timeline: Timeline<'_>,
         before: Option<&str>,
         limit: u32,
-    ) -> Result<Vec<PostRecord>, StorageError> {
-        // ?1 viewer, ?2 cursor, ?3 limit, ?4 author (profile timelines only).
-        let (filter, author) = match timeline {
-            Timeline::AuthorPosts(author) => {
-                ("p.author_id = ?4 AND p.root_id = p.id", Some(author))
-            }
-            Timeline::AuthorReplies(author) => {
-                ("p.author_id = ?4 AND p.root_id <> p.id", Some(author))
-            }
-            Timeline::AuthorMedia(author) => ("p.author_id = ?4 AND p.has_media = 1", Some(author)),
-            Timeline::Following => (
-                "(p.author_id = ?1 OR p.author_id IN (SELECT followee_id FROM follows WHERE follower_id = ?1)) \
-                 AND (p.reply_to_id IS NULL OR pp.author_id = ?1 \
-                      OR pp.author_id IN (SELECT followee_id FROM follows WHERE follower_id = ?1))",
+    ) -> Result<TimelinePage, StorageError> {
+        // ?1 viewer, ?2 cursor, ?3 limit (+1 to detect a next page), ?4 author.
+        const OWN_POSTS: &str =
+            "SELECT id AS post_id, id AS sort_key, NULL AS reposter_id FROM posts";
+        const REPOSTS: &str = "SELECT post_id, id AS sort_key, user_id AS reposter_id FROM reposts";
+        let (keys_sql, author) = match timeline {
+            Timeline::AuthorPosts(author) => (
+                format!(
+                    "SELECT * FROM ({OWN_POSTS} WHERE author_id = ?4 AND root_id = id AND deleted_at IS NULL \
+                                    AND id < ?2 ORDER BY id DESC LIMIT ?3) \
+                     UNION ALL \
+                     SELECT * FROM ({REPOSTS} WHERE user_id = ?4 AND id < ?2 ORDER BY id DESC LIMIT ?3) \
+                     ORDER BY sort_key DESC LIMIT ?3"
+                ),
+                Some(author),
+            ),
+            Timeline::AuthorReplies(author) => (
+                format!(
+                    "{OWN_POSTS} WHERE author_id = ?4 AND root_id <> id AND deleted_at IS NULL \
+                     AND id < ?2 ORDER BY id DESC LIMIT ?3"
+                ),
+                Some(author),
+            ),
+            Timeline::AuthorMedia(author) => (
+                format!(
+                    "{OWN_POSTS} WHERE author_id = ?4 AND has_media = 1 AND deleted_at IS NULL \
+                     AND id < ?2 ORDER BY id DESC LIMIT ?3"
+                ),
+                Some(author),
+            ),
+            Timeline::AuthorLikes(author) => (
+                "SELECT post_id, id AS sort_key, NULL AS reposter_id FROM likes \
+                 WHERE user_id = ?4 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+                    .to_owned(),
+                Some(author),
+            ),
+            Timeline::Bookmarks => (
+                "SELECT post_id, id AS sort_key, NULL AS reposter_id FROM bookmarks \
+                 WHERE user_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+                    .to_owned(),
                 None,
             ),
-            Timeline::Latest => ("p.root_id = p.id", None),
+            Timeline::Following => (
+                // Fan-out on read with a bounded merge: for each followed
+                // account, take at most one page of its newest posts (an index
+                // seek on `idx_posts_author`), then merge those and keep the
+                // newest. The work depends on how many accounts you follow,
+                // not on how much they've ever posted. Reposts work the same
+                // way through `idx_reposts_user`.
+                format!(
+                    "SELECT * FROM ( \
+                         SELECT p.id AS post_id, p.id AS sort_key, NULL AS reposter_id \
+                         FROM follows f JOIN posts p ON p.id IN ( \
+                             SELECT q.id FROM posts q LEFT JOIN posts qp ON qp.id = q.reply_to_id \
+                             WHERE q.author_id = f.followee_id AND q.id < ?2 AND q.deleted_at IS NULL \
+                               AND (q.reply_to_id IS NULL OR qp.author_id = ?1 OR EXISTS \
+                                    (SELECT 1 FROM follows f2 WHERE f2.follower_id = ?1 AND f2.followee_id = qp.author_id)) \
+                             ORDER BY q.id DESC LIMIT ?3) \
+                         WHERE f.follower_id = ?1 \
+                         ORDER BY p.id DESC LIMIT ?3) \
+                     UNION ALL \
+                     SELECT * FROM ({OWN_POSTS} WHERE author_id = ?1 AND deleted_at IS NULL AND id < ?2 \
+                                    ORDER BY id DESC LIMIT ?3) \
+                     UNION ALL \
+                     SELECT * FROM ( \
+                         SELECT r.post_id, r.id AS sort_key, r.user_id AS reposter_id \
+                         FROM follows f JOIN reposts r ON r.id IN ( \
+                             SELECT id FROM reposts WHERE user_id = f.followee_id AND id < ?2 \
+                             ORDER BY id DESC LIMIT ?3) \
+                         WHERE f.follower_id = ?1 ORDER BY r.id DESC LIMIT ?3) \
+                     ORDER BY sort_key DESC LIMIT ?3"
+                ),
+                None,
+            ),
+            Timeline::Latest => (
+                format!(
+                    "{OWN_POSTS} WHERE root_id = id AND deleted_at IS NULL AND id < ?2 \
+                     ORDER BY id DESC LIMIT ?3"
+                ),
+                None,
+            ),
         };
-        let sql = format!(
-            "{POST_SELECT} WHERE {filter} AND p.deleted_at IS NULL AND {VISIBLE} AND p.id < ?2 \
-             ORDER BY p.id DESC LIMIT ?3"
-        );
-        let mut query = sqlx::query_as::<_, PostRecord>(&sql)
+
+        let mut query = sqlx::query_as::<_, FeedKey>(&keys_sql)
             .bind(viewer)
             .bind(before.unwrap_or(CURSOR_START))
-            .bind(limit);
+            .bind(limit + 1);
         if let Some(author) = author {
             query = query.bind(author);
         }
-        let posts = query.fetch_all(self.db.read()).await?;
-        self.with_media(posts).await
+        let mut keys = query.fetch_all(self.db.read()).await?;
+        let next_cursor = if keys.len() > limit as usize {
+            keys.truncate(limit as usize);
+            keys.last().map(|key| key.sort_key.clone())
+        } else {
+            None
+        };
+
+        // Load each post once, even if it's on the page twice (posted and reposted).
+        let mut post_ids: Vec<String> = Vec::with_capacity(keys.len());
+        for key in &keys {
+            if !post_ids.contains(&key.post_id) {
+                post_ids.push(key.post_id.clone());
+            }
+        }
+        let posts: HashMap<String, PostRecord> = self
+            .get_many(viewer, &post_ids)
+            .await?
+            .into_iter()
+            .filter(|post| post.deleted_at.is_none())
+            .map(|post| (post.id.clone(), post))
+            .collect();
+        let reposters = self.reposters(&keys).await?;
+
+        let mut seen = std::collections::HashSet::new();
+        let entries = keys
+            .into_iter()
+            .filter(|key| seen.insert(key.post_id.clone()))
+            .filter_map(|key| {
+                let post = posts.get(&key.post_id)?.clone();
+                let reposted_by = match key.reposter_id {
+                    Some(id) => Some(reposters.get(&id)?.clone()),
+                    None => None,
+                };
+                Some(FeedEntry { post, reposted_by })
+            })
+            .collect();
+        Ok(TimelinePage {
+            entries,
+            next_cursor,
+        })
+    }
+
+    async fn reposters(&self, keys: &[FeedKey]) -> Result<HashMap<String, Reposter>, StorageError> {
+        let mut ids: Vec<&str> = keys
+            .iter()
+            .filter_map(|k| k.reposter_id.as_deref())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let sql = format!(
+            "SELECT id, username, display_name FROM users WHERE id IN ({})",
+            placeholders(1, ids.len())
+        );
+        let mut query = sqlx::query_as::<_, Reposter>(&sql);
+        for id in ids {
+            query = query.bind(id);
+        }
+        Ok(query
+            .fetch_all(self.db.read())
+            .await?
+            .into_iter()
+            .map(|r| (r.id.clone(), r))
+            .collect())
     }
 
     /// Number of live posts (including replies) by `author_id`.
@@ -323,6 +515,7 @@ impl Posts<'_> {
         &self,
         author_id: &str,
         reply_to: Option<String>,
+        quote_of: Option<String>,
         posts: Vec<NewPost>,
     ) -> Result<Vec<String>, CreatePostError> {
         let author_id = author_id.to_owned();
@@ -342,13 +535,18 @@ impl Posts<'_> {
                         }
                         None => (None, None),
                     };
+                    if let Some(quoted) = &quote_of {
+                        check_can_quote(conn, &author_id, quoted).await?;
+                    }
 
                     let now = now_ms();
                     for (index, (post, id)) in posts.into_iter().zip(&ids).enumerate() {
                         let root_id = root.clone().unwrap_or_else(|| id.clone());
+                        // Only the first post of a thread carries the quote.
+                        let quote = if index == 0 { quote_of.clone() } else { None };
                         sqlx::query(
-                            "INSERT INTO posts (id, author_id, body, reply_to_id, root_id, has_media, created_at) \
-                             VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            "INSERT INTO posts (id, author_id, body, reply_to_id, root_id, has_media, quote_of_id, created_at) \
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         )
                         .bind(id)
                         .bind(&author_id)
@@ -356,10 +554,17 @@ impl Posts<'_> {
                         .bind(&parent)
                         .bind(&root_id)
                         .bind(!post.media.is_empty())
+                        .bind(&quote)
                         .bind(now)
                         .execute(&mut *conn)
                         .await
                         .map_err(StorageError::from)?;
+                        if let Some(parent) = &parent {
+                            bump(conn, "reply_count", parent, 1).await?;
+                        }
+                        if let Some(quoted) = &quote {
+                            bump(conn, "quote_count", quoted, 1).await?;
+                        }
 
                         for (position, (media_id, alt)) in post.media.iter().enumerate() {
                             let attached = sqlx::query(
@@ -417,18 +622,36 @@ impl Posts<'_> {
             .writer()
             .try_transaction(move |conn| {
                 Box::pin(async move {
-                    let row: Option<(String, Option<i64>)> =
-                        sqlx::query_as("SELECT author_id, deleted_at FROM posts WHERE id = ?")
-                            .bind(&id)
-                            .fetch_optional(&mut *conn)
-                            .await
-                            .map_err(StorageError::from)?;
-                    match row {
-                        None | Some((_, Some(_))) => return Err(DeletePostError::NotFound),
-                        Some((owner, None)) if owner != author_id => {
+                    type Row = (String, Option<i64>, Option<String>, Option<String>);
+                    let row: Option<Row> = sqlx::query_as(
+                        "SELECT author_id, deleted_at, reply_to_id, quote_of_id FROM posts WHERE id = ?",
+                    )
+                    .bind(&id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(StorageError::from)?;
+                    let (reply_to, quote_of) = match row {
+                        None | Some((_, Some(_), _, _)) => return Err(DeletePostError::NotFound),
+                        Some((owner, None, _, _)) if owner != author_id => {
                             return Err(DeletePostError::NotAuthor);
                         }
-                        Some(_) => {}
+                        Some((_, None, reply_to, quote_of)) => (reply_to, quote_of),
+                    };
+
+                    // Counters on the posts this one pointed at.
+                    if let Some(parent) = &reply_to {
+                        bump(conn, "reply_count", parent, -1).await?;
+                    }
+                    if let Some(quoted) = &quote_of {
+                        bump(conn, "quote_count", quoted, -1).await?;
+                    }
+                    // Engagement with a deleted post means nothing any more.
+                    for table in ["likes", "reposts", "bookmarks"] {
+                        sqlx::query(&format!("DELETE FROM {table} WHERE post_id = ?"))
+                            .bind(&id)
+                            .execute(&mut *conn)
+                            .await
+                            .map_err(StorageError::from)?;
                     }
 
                     let files: Vec<(String, String)> = sqlx::query_as(
@@ -444,7 +667,8 @@ impl Posts<'_> {
                         .await
                         .map_err(StorageError::from)?;
                     sqlx::query(
-                        "UPDATE posts SET body = '', has_media = 0, deleted_at = ? WHERE id = ?",
+                        "UPDATE posts SET body = '', has_media = 0, quote_of_id = NULL, like_count = 0, \
+                         repost_count = 0, deleted_at = ? WHERE id = ?",
                     )
                     .bind(now_ms())
                     .bind(&id)
@@ -466,21 +690,35 @@ impl Posts<'_> {
             .await
     }
 
-    /// Attaches each post's images (one query for the whole list).
-    async fn with_media(
+    /// Attaches images and quoted posts: one query for the quotes, one for
+    /// every image of the posts and the quotes together.
+    async fn hydrate(
         &self,
+        viewer: &str,
         mut posts: Vec<PostRecord>,
     ) -> Result<Vec<PostRecord>, StorageError> {
         if posts.is_empty() {
             return Ok(posts);
         }
+        let mut quote_ids: Vec<String> =
+            posts.iter().filter_map(|p| p.quote_of_id.clone()).collect();
+        quote_ids.sort_unstable();
+        quote_ids.dedup();
+        let mut quotes = self.fetch_many(viewer, &quote_ids).await?;
+        quotes.retain(|quote| quote.deleted_at.is_none());
+
+        let ids: Vec<&str> = posts
+            .iter()
+            .chain(quotes.iter())
+            .map(|p| p.id.as_str())
+            .collect();
         let sql = format!(
             "SELECT {MEDIA_COLUMNS} FROM media WHERE post_id IN ({}) ORDER BY position",
-            placeholders(1, posts.len())
+            placeholders(1, ids.len())
         );
         let mut query = sqlx::query_as::<_, MediaRecord>(&sql);
-        for post in &posts {
-            query = query.bind(&post.id);
+        for id in &ids {
+            query = query.bind(*id);
         }
         let mut by_post: HashMap<String, Vec<MediaRecord>> = HashMap::new();
         for media in query.fetch_all(self.db.read()).await? {
@@ -488,10 +726,64 @@ impl Posts<'_> {
                 by_post.entry(post_id).or_default().push(media);
             }
         }
+
+        let quotes: HashMap<String, PostRecord> = quotes
+            .into_iter()
+            .map(|mut quote| {
+                quote.media = by_post.get(&quote.id).cloned().unwrap_or_default();
+                (quote.id.clone(), quote)
+            })
+            .collect();
         for post in &mut posts {
-            post.media = by_post.remove(&post.id).unwrap_or_default();
+            post.media = by_post.get(&post.id).cloned().unwrap_or_default();
+            post.quote = post
+                .quote_of_id
+                .as_ref()
+                .and_then(|id| quotes.get(id))
+                .map(|quote| Box::new(quote.clone()));
         }
         Ok(posts)
+    }
+}
+
+/// Adds `delta` to one of a post's stored counters, never going below zero.
+pub(crate) async fn bump(
+    conn: &mut SqliteConnection,
+    column: &'static str,
+    post_id: &str,
+    delta: i64,
+) -> Result<(), StorageError> {
+    sqlx::query(&format!(
+        "UPDATE posts SET {column} = MAX(0, {column} + ?) WHERE id = ?"
+    ))
+    .bind(delta)
+    .bind(post_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Checks a post can be quoted: it exists, isn't deleted, and neither
+/// account blocks the other.
+async fn check_can_quote(
+    conn: &mut SqliteConnection,
+    author_id: &str,
+    quoted_id: &str,
+) -> Result<(), CreatePostError> {
+    let visible: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM posts p WHERE p.id = ?2 AND p.deleted_at IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ?1 AND b.blocked_id = p.author_id) \
+                         OR (b.blocker_id = p.author_id AND b.blocked_id = ?1)))",
+    )
+    .bind(author_id)
+    .bind(quoted_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(StorageError::from)?;
+    if visible {
+        Ok(())
+    } else {
+        Err(CreatePostError::QuoteNotFound)
     }
 }
 

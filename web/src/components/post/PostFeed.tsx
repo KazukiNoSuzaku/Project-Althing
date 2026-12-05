@@ -52,17 +52,17 @@ export function PostFeed({
     );
   }
 
-  const posts = query.data.pages.flatMap((page) => page.items);
-  if (posts.length === 0) return <>{empty}</>;
+  const items = query.data.pages.flatMap((page) => page.items);
+  if (items.length === 0) return <>{empty}</>;
 
   return (
     <div>
-      {posts.map((post) => (
-        <PostCard key={post.id} post={post} />
+      {items.map(({ post, reposted_by }) => (
+        <PostCard key={`${reposted_by?.username ?? ""}:${post.id}`} post={post} repostedBy={reposted_by} />
       ))}
       <div ref={sentinel} className="grid h-20 place-items-center">
         {isFetchingNextPage && <Spinner className="size-5 text-muted" />}
-        {!hasNextPage && posts.length > 8 && <span className="text-[13px] text-faint">You're all caught up</span>}
+        {!hasNextPage && items.length > 8 && <span className="text-[13px] text-faint">You're all caught up</span>}
       </div>
     </div>
   );

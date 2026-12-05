@@ -16,6 +16,8 @@ import type { LoginRequest } from "./generated/LoginRequest";
 import type { CreatedPosts } from "./generated/CreatedPosts";
 import type { CreatePostsRequest } from "./generated/CreatePostsRequest";
 import type { DraftPost } from "./generated/DraftPost";
+import type { EngagementView } from "./generated/EngagementView";
+import type { FeedItem } from "./generated/FeedItem";
 import type { ListedProfile } from "./generated/ListedProfile";
 import type { MediaView } from "./generated/MediaView";
 import type { PostPage } from "./generated/PostPage";
@@ -24,6 +26,7 @@ import type { ProfilePage } from "./generated/ProfilePage";
 import type { ProfileView } from "./generated/ProfileView";
 import type { PublicProfile } from "./generated/PublicProfile";
 import type { RelationshipView } from "./generated/RelationshipView";
+import type { RepostedBy } from "./generated/RepostedBy";
 import type { ThreadView } from "./generated/ThreadView";
 import type { SignupRequest } from "./generated/SignupRequest";
 import type { UpdateProfileRequest } from "./generated/UpdateProfileRequest";
@@ -32,6 +35,8 @@ import type { UsernameAvailability } from "./generated/UsernameAvailability";
 export type {
   CurrentUser,
   DraftPost,
+  EngagementView,
+  FeedItem,
   ListedProfile,
   LoginRequest,
   MediaView,
@@ -41,6 +46,7 @@ export type {
   ProfileView,
   PublicProfile,
   RelationshipView,
+  RepostedBy,
   SignupRequest,
   ThreadView,
   UpdateProfileRequest,
@@ -101,7 +107,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export type ImageSlot = "avatar" | "banner";
-export type ProfileTab = "posts" | "replies" | "media";
+export type ProfileTab = "posts" | "replies" | "media" | "likes";
+export type Reaction = "like" | "repost" | "bookmark";
 export type FollowListKind = "followers" | "following";
 
 const enc = encodeURIComponent;
@@ -156,6 +163,9 @@ export const api = {
     request<PostPage>("GET", `/users/${enc(username)}/posts${pageQuery(cursor, { tab })}`),
   latestFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/latest${pageQuery(cursor)}`),
   followingFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/following${pageQuery(cursor)}`),
+  bookmarks: (cursor?: string | null) => request<PostPage>("GET", `/bookmarks${pageQuery(cursor)}`),
+  react: (id: string, reaction: Reaction, on: boolean) =>
+    request<EngagementView>(on ? "POST" : "DELETE", `/posts/${enc(id)}/${reaction}`),
 };
 
 /** Link to a post's page. */

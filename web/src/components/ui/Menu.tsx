@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { MoreHorizontal, type LucideIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 export interface MenuItem {
   label: string;
@@ -13,7 +13,22 @@ export interface MenuItem {
  * A "more" button with a small menu. Closes on outside click, Escape, or
  * selection. Arrow keys move between items.
  */
-export function Menu({ label, items, className }: { label: string; items: MenuItem[]; className?: string }) {
+export function Menu({
+  label,
+  items,
+  className,
+  trigger,
+  triggerClassName = "icon-btn size-9 text-muted hover:text-fg",
+  align = "end",
+}: {
+  label: string;
+  items: MenuItem[];
+  className?: string;
+  /** Button content; a "more" icon by default. */
+  trigger?: ReactNode;
+  triggerClassName?: string;
+  align?: "start" | "end";
+}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -55,15 +70,18 @@ export function Menu({ label, items, className }: { label: string; items: MenuIt
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
-        className="icon-btn size-9 text-muted hover:text-fg"
+        className={triggerClassName}
       >
-        <MoreHorizontal className="size-[18px]" />
+        {trigger ?? <MoreHorizontal className="size-[18px]" />}
       </button>
       {open && (
         <div
           id={menuId}
           role="menu"
-          className="enter absolute top-full right-0 z-30 mt-1 w-60 rounded-lg border border-line bg-elevated p-1"
+          className={clsx(
+            "enter absolute top-full z-30 mt-1 w-60 rounded-lg border border-line bg-elevated p-1",
+            align === "end" ? "right-0" : "left-0",
+          )}
         >
           {items.map(({ label: itemLabel, icon: Icon, onSelect, danger }) => (
             <button

@@ -4,7 +4,9 @@
 //! [`Writer`] actor, which owns the single write connection (SQLite allows only
 //! one writer at a time) and runs submitted transactions one after another.
 
+pub mod bulk;
 mod db;
+pub mod engagement;
 mod error;
 pub mod graph;
 pub mod media;

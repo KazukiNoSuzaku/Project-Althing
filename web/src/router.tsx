@@ -4,6 +4,7 @@ import { AppShell } from "./components/layout/AppShell";
 import { GuestOnly, RequireAuth } from "./features/auth/guards";
 import { LoginPage } from "./features/auth/LoginPage";
 import { SignupPage } from "./features/auth/SignupPage";
+import { BookmarksPage } from "./pages/BookmarksPage";
 import { ExplorePage } from "./pages/ExplorePage";
 import { FollowListPage } from "./pages/FollowListPage";
 import { HomePage } from "./pages/HomePage";
@@ -42,6 +43,7 @@ export const router = createBrowserRouter([
       { path: "explore", element: <ExplorePage /> },
       { path: "notifications", element: <NotificationsPage /> },
       { path: "messages", element: <MessagesPage /> },
+      { path: "bookmarks", element: <BookmarksPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: ":username", element: <ProfilePage /> },
       { path: ":username/post/:postId", element: <PostPage /> },

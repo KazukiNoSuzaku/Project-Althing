@@ -118,6 +118,10 @@ define_id!(
     /// A domain event stored in the outbox.
     EventId
 );
+define_id!(
+    /// A like, repost or bookmark (its sort key in "newest first" lists).
+    ReactionId
+);
 
 #[cfg(test)]
 mod tests {

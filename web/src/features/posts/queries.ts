@@ -10,6 +10,7 @@ export const postKeys = {
   feed: (kind: "latest" | "following") => ["posts", "feed", kind] as const,
   timeline: (username: string, tab: ProfileTab) => ["posts", "timeline", username.toLowerCase(), tab] as const,
   thread: (id: string) => ["posts", "thread", id] as const,
+  bookmarks: ["posts", "bookmarks"] as const,
 };
 
 export const followListKey = (username: string, kind: FollowListKind) =>

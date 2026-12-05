@@ -10,10 +10,12 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useNavigate } from "react-router";
 
 import { ApiError, api, postPath, type PostView } from "../../api/client";
+import { QuoteCard } from "../../components/post/QuoteCard";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
@@ -41,6 +43,8 @@ const newSegment = () => `seg-${nextSegment++}`;
 export interface ComposerProps {
   /** The post being replied to. */
   replyTo?: PostView | null;
+  /** The post being quoted (embedded below the first post). */
+  quote?: PostView | null;
   /** `page`: inline on a page (no thread builder until you start typing). `dialog`: inside the compose dialog. */
   variant?: "page" | "dialog";
   placeholder?: string;
@@ -55,7 +59,7 @@ export interface ComposerProps {
  * post (300 characters, up to 4 images); they're published together, in
  * order, in one request.
  */
-export function Composer({ replyTo, variant = "page", placeholder, autoFocus, onPosted, onDirtyChange }: ComposerProps) {
+export function Composer({ replyTo, quote, variant = "page", placeholder, autoFocus, onPosted, onDirtyChange }: ComposerProps) {
   const me = useMe();
   const toast = useToast();
   const navigate = useNavigate();
@@ -87,6 +91,7 @@ export function Composer({ replyTo, variant = "page", placeholder, autoFocus, on
     mutationFn: () =>
       api.createPosts({
         reply_to: replyTo?.id ?? null,
+        quote_of: quote?.id ?? null,
         posts: drafts.map((d) => ({
           body: d.text,
           media: d.images.flatMap((i) => (i.media ? [{ id: i.media.id, alt: i.alt }] : [])),
@@ -95,7 +100,7 @@ export function Composer({ replyTo, variant = "page", placeholder, autoFocus, on
     onSuccess: ({ posts }) => {
       refreshAfterPostChange(queryClient, me.profile.username);
       const first = posts[0];
-      const message = replyTo ? "Reply sent" : posts.length > 1 ? "Thread posted" : "Posted";
+      const message = replyTo ? "Reply sent" : quote ? "Quote posted" : posts.length > 1 ? "Thread posted" : "Posted";
       toast(message, "success", first && !replyTo ? { label: "View", onClick: () => navigate(postPath(first)) } : undefined);
       // Remount every segment: clears text and images.
       setSegments([newSegment()]);
@@ -170,7 +175,9 @@ export function Composer({ replyTo, variant = "page", placeholder, autoFocus, on
             thread={thread}
             active={index === active}
             placeholder={
-              index > 0 ? "Add another post" : (placeholder ?? (replyTo ? "Post your reply" : "What's happening?"))
+              index > 0
+                ? "Add another post"
+                : (placeholder ?? (replyTo ? "Post your reply" : quote ? "Add a comment" : "What's happening?"))
             }
             autoFocus={(autoFocus && index === 0) || focusRequest.current === key}
             error={errors[index]}
@@ -179,6 +186,7 @@ export function Composer({ replyTo, variant = "page", placeholder, autoFocus, on
             onRemove={index > 0 ? () => removeSegment(index) : undefined}
             onReject={(message) => toast(message, "error")}
             me={me.profile}
+            footer={index === 0 && quote ? <QuoteCard post={quote} interactive={false} className="mb-2" /> : undefined}
           />
         ))}
       </div>
@@ -291,6 +299,8 @@ interface SegmentProps {
   onChange: (key: string, snapshot: Snapshot) => void;
   onRemove?: () => void;
   onReject: (message: string) => void;
+  /** Shown under the text and images (the quoted post). */
+  footer?: ReactNode;
 }
 
 function Segment({
@@ -307,6 +317,7 @@ function Segment({
   onChange,
   onRemove,
   onReject,
+  footer,
 }: SegmentProps) {
   const [text, setText] = useState("");
   const { images, add, remove, retry, setAlt } = useImageDrafts(onReject);
@@ -441,6 +452,7 @@ function Segment({
           </ul>
         )}
 
+        {footer}
         {error && <p className="mb-2 text-[13px] font-medium text-danger">{error}</p>}
         {dragging && (
           <div aria-hidden className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-accent bg-accent-soft" />

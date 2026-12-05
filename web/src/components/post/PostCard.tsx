@@ -1,11 +1,12 @@
 import clsx from "clsx";
-import { Link2, MessageCircle, Trash2 } from "lucide-react";
-import { useState, type MouseEvent } from "react";
+import { Bookmark, Heart, Link2, MessageCircle, PenLine, Repeat2, Share, Trash2 } from "lucide-react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { postPath, type PostView } from "../../api/client";
+import { postPath, type PostView, type RepostedBy } from "../../api/client";
 import { useMe } from "../../features/auth/session";
 import { useCompose } from "../../features/compose/ComposeProvider";
+import { useReaction } from "../../features/posts/engagement";
 import { copyPostLink, useDeletePost } from "../../features/posts/queries";
 import { compactNumber, fullTimestamp, shortAge } from "../../lib/time";
 import { Avatar } from "../ui/Avatar";
@@ -13,10 +14,13 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { useToast } from "../ui/Toaster";
 import { MediaGrid } from "./MediaGrid";
+import { QuoteCard, QuoteUnavailable } from "./QuoteCard";
 import { RichText } from "./RichText";
 
 interface PostCardProps {
   post: PostView;
+  /** Shown above the post when it's in a feed because someone reposted it. */
+  repostedBy?: RepostedBy | null;
   /** Draw the thread line into this post from the one above. */
   connectTop?: boolean;
   /** Draw the thread line down to the next post (and drop the divider). */
@@ -26,13 +30,14 @@ interface PostCardProps {
 }
 
 /** A post in a list. The whole card opens the post; links and buttons inside it work on their own. */
-export function PostCard({ post, connectTop, connectBottom, hideReplyContext }: PostCardProps) {
+export function PostCard({ post, repostedBy, connectTop, connectBottom, hideReplyContext }: PostCardProps) {
   const navigate = useNavigate();
+  const react = useReaction();
 
   if (post.deleted) return <Tombstone connectTop={connectTop} connectBottom={connectBottom} />;
 
   function open(event: MouseEvent) {
-    if ((event.target as HTMLElement).closest("a, button, dialog")) return;
+    if ((event.target as HTMLElement).closest("a, button, dialog, [role=link], [role=menu]")) return;
     if (window.getSelection()?.toString()) return; // they were selecting text
     navigate(postPath(post));
   }
@@ -41,34 +46,59 @@ export function PostCard({ post, connectTop, connectBottom, hideReplyContext }: 
     <article
       onClick={open}
       className={clsx(
-        "relative flex cursor-pointer gap-3 px-4 pt-3 transition-colors duration-150 hover:bg-surface/60 sm:px-6",
+        "relative cursor-pointer px-4 pt-3 transition-colors duration-150 hover:bg-surface/60 sm:px-6",
         !connectBottom && "border-b border-line",
       )}
     >
-      <div className="relative flex flex-col items-center">
-        {connectTop && <span aria-hidden className="absolute -top-3 h-2 w-0.5 bg-line-strong" />}
-        <Link to={`/${post.author.username}`} aria-label={`${post.author.display_name}'s profile`}>
-          <Avatar user={post.author} className="size-10" />
+      {repostedBy && (
+        <Link
+          to={`/${repostedBy.username}`}
+          className="mb-1 ml-[26px] flex w-fit items-center gap-2 text-[13px] font-medium text-muted hover:underline underline-offset-4"
+        >
+          <Repeat2 className="size-4" strokeWidth={2} />
+          {repostedBy.display_name} reposted
         </Link>
-        {connectBottom && <span aria-hidden className="mt-1 w-0.5 flex-1 bg-line-strong" />}
-      </div>
+      )}
+      <div className="flex gap-3">
+        <div className="relative flex flex-col items-center">
+          {connectTop && <span aria-hidden className="absolute -top-3 h-2 w-0.5 bg-line-strong" />}
+          <Link to={`/${post.author.username}`} aria-label={`${post.author.display_name}'s profile`}>
+            <Avatar user={post.author} className="size-10" />
+          </Link>
+          {connectBottom && <span aria-hidden className="mt-1 w-0.5 flex-1 bg-line-strong" />}
+        </div>
 
-      <div className="min-w-0 flex-1 pb-1">
-        <PostHeader post={post} />
-        {post.reply_to_username && !hideReplyContext && (
-          <p className="text-[14px] text-muted">
-            Replying to{" "}
-            <Link to={`/${post.reply_to_username}`} className="text-accent-ink hover:underline underline-offset-4">
-              @{post.reply_to_username}
-            </Link>
-          </p>
-        )}
-        {post.body && <RichText text={post.body} className="mt-0.5 text-[15.5px] leading-[1.5] whitespace-pre-wrap break-words" />}
-        {post.media.length > 0 && <MediaGrid media={post.media} className="mt-3" />}
-        <PostActions post={post} />
+        <div className="min-w-0 flex-1 pb-1">
+          <PostHeader post={post} />
+          {post.reply_to_username && !hideReplyContext && (
+            <p className="text-[14px] text-muted">
+              Replying to{" "}
+              <Link to={`/${post.reply_to_username}`} className="text-accent-ink hover:underline underline-offset-4">
+                @{post.reply_to_username}
+              </Link>
+            </p>
+          )}
+          {post.body && <RichText text={post.body} className="mt-0.5 text-[15.5px] leading-[1.5] whitespace-pre-wrap break-words" />}
+          {post.media.length > 0 && (
+            <MediaGrid
+              media={post.media}
+              className="mt-3"
+              onDoubleTap={() => !post.viewer.liked && react.mutate({ post, reaction: "like", on: true })}
+            />
+          )}
+          <Quote post={post} className="mt-3" />
+          <PostActions post={post} />
+        </div>
       </div>
     </article>
   );
+}
+
+/** The quoted post, or a notice when it's gone. */
+export function Quote({ post, className }: { post: PostView; className?: string }) {
+  if (post.quote) return <QuoteCard post={post.quote} className={className} />;
+  if (post.quote_of_id) return <QuoteUnavailable className={className} />;
+  return null;
 }
 
 function PostHeader({ post }: { post: PostView }) {
@@ -91,35 +121,138 @@ function PostHeader({ post }: { post: PostView }) {
   );
 }
 
-/** Reply and share. Likes and reposts arrive in Phase 3. */
+/**
+ * Reply · Repost (or quote) · Like · Bookmark · Share. Every toggle updates
+ * at once and settles when the server answers.
+ */
 export function PostActions({ post, large }: { post: PostView; large?: boolean }) {
   const compose = useCompose();
+  const react = useReaction();
   const toast = useToast();
-  const size = large ? "size-[20px]" : "size-[18px]";
+  const [popKey, setPopKey] = useState(0);
+  const icon = large ? "size-[21px]" : "size-[18px]";
+  const { liked, reposted, bookmarked } = post.viewer;
+
+  const toggle = (reaction: "like" | "repost" | "bookmark", on: boolean) => react.mutate({ post, reaction, on });
+
+  async function share() {
+    const url = new URL(postPath(post), window.location.origin).toString();
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `${post.author.display_name} on Althing`, text: post.body.slice(0, 120), url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return; // closed the sheet
+      }
+    }
+    toast((await copyPostLink(postPath(post))) ? "Link copied" : "Couldn't copy the link");
+  }
+
+  const shareItems: MenuItem[] = [
+    { label: "Copy link", icon: Link2, onSelect: async () => toast((await copyPostLink(postPath(post))) ? "Link copied" : "Couldn't copy the link") },
+  ];
+  if (typeof navigator !== "undefined" && "share" in navigator) {
+    shareItems.push({ label: "Share via…", icon: Share, onSelect: share });
+  }
+
   return (
-    <div className={clsx("-ml-2 flex items-center gap-6 text-muted", large ? "py-1" : "mt-1")}>
-      <button
-        type="button"
+    <div className={clsx("-ml-2 flex max-w-[460px] items-center justify-between text-muted", large ? "py-1.5" : "mt-1")}>
+      <Action
+        label={`Reply${post.reply_count ? `, ${post.reply_count}` : ""}`}
+        count={large ? 0 : post.reply_count}
         onClick={() => compose({ replyTo: post })}
-        aria-label={`Reply${post.reply_count ? `, ${post.reply_count} replies` : ""}`}
-        className="group flex h-9 items-center gap-1.5 pr-2 text-[13px] hover:text-accent-ink"
+        tone="accent"
       >
-        <span className="grid size-9 place-items-center rounded-sm group-hover:bg-accent-soft">
-          <MessageCircle className={size} strokeWidth={1.8} />
-        </span>
-        {post.reply_count > 0 && !large && <span className="font-mono tnum">{compactNumber(post.reply_count)}</span>}
-      </button>
-      <button
-        type="button"
-        onClick={async () =>
-          toast((await copyPostLink(postPath(post))) ? "Link copied" : "Couldn't copy the link", "info")
+        <MessageCircle className={icon} strokeWidth={1.8} />
+      </Action>
+
+      <Menu
+        label={reposted ? "Undo repost or quote" : "Repost or quote"}
+        align="start"
+        triggerClassName={clsx(
+          "group flex h-9 items-center gap-1 pr-2 text-[13px] hover:text-repost",
+          reposted && "text-repost",
+        )}
+        trigger={
+          <>
+            <span className="grid size-9 place-items-center rounded-sm group-hover:bg-repost/10">
+              <Repeat2 className={icon} strokeWidth={reposted ? 2.3 : 1.8} />
+            </span>
+            {!large && post.repost_count > 0 && <span className="font-mono tnum">{compactNumber(post.repost_count)}</span>}
+          </>
         }
-        aria-label="Copy link to post"
-        className="group grid size-9 place-items-center rounded-sm hover:bg-accent-soft hover:text-accent-ink"
+        items={[
+          reposted
+            ? { label: "Undo repost", icon: Repeat2, onSelect: () => toggle("repost", false) }
+            : { label: "Repost", icon: Repeat2, onSelect: () => toggle("repost", true) },
+          { label: "Quote", icon: PenLine, onSelect: () => compose({ quote: post }) },
+        ]}
+      />
+
+      <Action
+        label={liked ? "Unlike" : "Like"}
+        pressed={liked}
+        count={large ? 0 : post.like_count}
+        onClick={() => {
+          if (!liked) setPopKey((k) => k + 1);
+          toggle("like", !liked);
+        }}
+        tone="like"
       >
-        <Link2 className={size} strokeWidth={1.8} />
-      </button>
+        <Heart key={popKey} className={clsx(icon, liked && "like-pop fill-current")} strokeWidth={liked ? 2 : 1.8} />
+      </Action>
+
+      <Action
+        label={bookmarked ? "Remove bookmark" : "Bookmark"}
+        pressed={bookmarked}
+        onClick={() => toggle("bookmark", !bookmarked)}
+        tone="accent"
+      >
+        <Bookmark className={clsx(icon, bookmarked && "fill-current")} strokeWidth={bookmarked ? 2 : 1.8} />
+      </Action>
+
+      <Menu
+        label="Share"
+        align="end"
+        triggerClassName="group grid size-9 place-items-center rounded-sm hover:bg-accent-soft hover:text-accent-ink"
+        trigger={<Share className={icon} strokeWidth={1.8} />}
+        items={shareItems}
+      />
     </div>
+  );
+}
+
+function Action({
+  label,
+  count = 0,
+  pressed,
+  tone,
+  onClick,
+  children,
+}: {
+  label: string;
+  count?: number;
+  pressed?: boolean;
+  tone: "accent" | "like";
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const color = tone === "like" ? "text-like" : "text-accent-ink";
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={clsx(
+        "group flex h-9 items-center gap-1 pr-2 text-[13px] transition-colors duration-150",
+        tone === "like" ? "hover:text-like" : "hover:text-accent-ink",
+        pressed && color,
+      )}
+    >
+      <span className="grid size-9 place-items-center rounded-sm group-hover:bg-accent-soft">{children}</span>
+      {count > 0 && <span className="font-mono tnum">{compactNumber(count)}</span>}
+    </button>
   );
 }
 

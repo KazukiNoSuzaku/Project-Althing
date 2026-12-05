@@ -7,7 +7,7 @@ import { useLogout, useMe } from "../../features/auth/session";
 import { ComposeProvider, useCompose } from "../../features/compose/ComposeProvider";
 import { Avatar } from "../ui/Avatar";
 import { Mark, Wordmark } from "../ui/Logo";
-import { NAV_ITEMS, SETTINGS_ITEM, type NavItem } from "./navigation";
+import { BOOKMARKS_ITEM, NAV_ITEMS, SETTINGS_ITEM, type NavItem } from "./navigation";
 import { RightRail } from "./RightRail";
 
 /**
@@ -50,7 +50,7 @@ function Shell() {
 
 function useNavItems(): NavItem[] {
   const me = useMe();
-  return [...NAV_ITEMS, { to: `/${me.profile.username}`, label: "Profile", icon: User }, SETTINGS_ITEM];
+  return [...NAV_ITEMS, BOOKMARKS_ITEM, { to: `/${me.profile.username}`, label: "Profile", icon: User }, SETTINGS_ITEM];
 }
 
 function SideNav() {

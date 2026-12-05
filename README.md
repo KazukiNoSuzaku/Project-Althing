@@ -40,6 +40,19 @@ cargo run --release -p althing-server
 
 Open http://localhost:8080. The Rust server serves the built UI.
 
+## Load a large demo dataset
+
+```sh
+cargo run --release -p althing-seed -- --data-dir data   # 50k users, 1M posts, millions of likes
+cargo run --release -p althing-seed -- --data-dir data --users 5000 --posts 100000   # quicker
+```
+
+The data directory must be empty (stop the server first). Follower counts
+follow a power law, replies cluster around recent posts, and engagement grows
+with an author's audience. Every account's password is `password123`; log in
+as `demo` to see a full following feed. At the end the tool prints the
+follower distribution and the following-feed latency it measured.
+
 ## Checks
 
 ```sh
@@ -58,6 +71,7 @@ crates/media     image decoding, cropping and WebP encoding (shared with the bro
 crates/api       Axum routes, auth and sessions, middleware, error mapping
 crates/wasm      Rust compiled to WebAssembly: image preparation in the browser
 crates/server    the `althing` binary: config, logging, startup and shutdown
+crates/seed      `althing-seed`: generates a large, realistic dataset
 migrations/      SQL migrations (embedded into the binary)
 scripts/         build helpers (WASM build)
 web/             React frontend

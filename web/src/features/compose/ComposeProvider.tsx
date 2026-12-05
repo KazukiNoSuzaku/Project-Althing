@@ -7,6 +7,7 @@ import { Composer } from "./Composer";
 
 interface ComposeOptions {
   replyTo?: PostView;
+  quote?: PostView;
 }
 
 const ComposeContext = createContext<((options?: ComposeOptions) => void) | null>(null);
@@ -18,7 +19,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   return (
     <ComposeContext.Provider value={open}>
       {children}
-      {options && <ComposeDialog replyTo={options.replyTo} onClose={() => setOptions(null)} />}
+      {options && <ComposeDialog replyTo={options.replyTo} quote={options.quote} onClose={() => setOptions(null)} />}
     </ComposeContext.Provider>
   );
 }
@@ -29,7 +30,7 @@ export function useCompose() {
   return open;
 }
 
-function ComposeDialog({ replyTo, onClose }: { replyTo?: PostView; onClose: () => void }) {
+function ComposeDialog({ replyTo, quote, onClose }: { replyTo?: PostView; quote?: PostView; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [dirty, setDirty] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -41,7 +42,7 @@ function ComposeDialog({ replyTo, onClose }: { replyTo?: PostView; onClose: () =
   return (
     <dialog
       ref={ref}
-      aria-label={replyTo ? "Reply" : "New post"}
+      aria-label={replyTo ? "Reply" : quote ? "Quote" : "New post"}
       onCancel={(e) => {
         e.preventDefault();
         requestClose();
@@ -53,9 +54,9 @@ function ComposeDialog({ replyTo, onClose }: { replyTo?: PostView; onClose: () =
         <button type="button" onClick={requestClose} aria-label="Close" className="icon-btn">
           <X className="size-5" strokeWidth={1.8} />
         </button>
-        <h2 className="ml-2 text-[17px] font-semibold tracking-[-0.02em]">{replyTo ? "Reply" : "New post"}</h2>
+        <h2 className="ml-2 text-[17px] font-semibold tracking-[-0.02em]">{replyTo ? "Reply" : quote ? "Quote" : "New post"}</h2>
       </div>
-      <Composer variant="dialog" replyTo={replyTo} autoFocus onDirtyChange={setDirty} onPosted={onClose} />
+      <Composer variant="dialog" replyTo={replyTo} quote={quote} autoFocus onDirtyChange={setDirty} onPosted={onClose} />
 
       {confirming && (
         <ConfirmDialog
