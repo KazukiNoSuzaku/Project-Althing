@@ -6,6 +6,10 @@
 
 mod db;
 mod error;
+pub mod graph;
+pub mod media;
+mod outbox;
+pub mod posts;
 pub mod sessions;
 pub mod users;
 mod writer;

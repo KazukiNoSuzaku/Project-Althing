@@ -168,6 +168,30 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
+/// The logged-in user if there is one. For reads that work logged out but
+/// change with the viewer (block filtering, "you follow them").
+pub struct MaybeAuthUser(pub Option<UserRecord>);
+
+impl MaybeAuthUser {
+    /// The viewer's user ID, or `""` when logged out (matches no rows).
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.0.as_ref().map_or("", |user| user.id.as_str())
+    }
+}
+
+impl FromRequestParts<AppState> for MaybeAuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let Some(token) = session_token(&parts.headers) else {
+            return Ok(Self(None));
+        };
+        let user = state.db().sessions().find_user(&hash_token(&token)).await?;
+        Ok(Self(user))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

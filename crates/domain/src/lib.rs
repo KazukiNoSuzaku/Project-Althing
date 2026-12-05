@@ -5,6 +5,7 @@
 //! depend on it.
 
 pub mod ids;
+pub mod post;
 pub mod time;
 pub mod user;
 pub mod validation;

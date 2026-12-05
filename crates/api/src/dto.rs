@@ -4,7 +4,12 @@
 //! `web/src/api/generated/` when `cargo test` runs, so the frontend and the
 //! backend can't drift apart.
 
-use althing_storage::users::UserRecord;
+use althing_storage::{
+    graph::{ListedUser, Relationship},
+    media::MediaRecord,
+    posts::{PostRecord, Thread},
+    users::UserRecord,
+};
 use axum::{extract::FromRequest, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -75,7 +80,7 @@ pub struct CurrentUser {
     pub email: String,
 }
 
-fn media_url(path: Option<String>) -> Option<String> {
+pub(crate) fn media_url(path: Option<String>) -> Option<String> {
     path.map(|path| format!("/media/{path}"))
 }
 
@@ -112,6 +117,256 @@ pub struct UpdateProfileRequest {
     pub bio: String,
     pub location: String,
     pub website: String,
+}
+
+/// A profile with counts and how the viewer relates to it.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ProfileView {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub profile: PublicProfile,
+    #[ts(type = "number")]
+    pub followers_count: i64,
+    #[ts(type = "number")]
+    pub following_count: i64,
+    #[ts(type = "number")]
+    pub posts_count: i64,
+    pub viewer: RelationshipView,
+}
+
+/// How the viewer relates to an account (all `false` when logged out).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export)]
+pub struct RelationshipView {
+    /// The viewer follows them.
+    pub following: bool,
+    /// They follow the viewer.
+    pub followed_by: bool,
+    /// The viewer blocks them.
+    pub blocking: bool,
+    /// They block the viewer.
+    pub blocked_by: bool,
+}
+
+impl From<Relationship> for RelationshipView {
+    fn from(r: Relationship) -> Self {
+        Self {
+            following: r.following,
+            followed_by: r.followed_by,
+            blocking: r.blocking,
+            blocked_by: r.blocked_by,
+        }
+    }
+}
+
+/// An account in a followers/following list.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ListedProfile {
+    pub profile: PublicProfile,
+    pub viewer: RelationshipView,
+}
+
+impl From<ListedUser> for ListedProfile {
+    fn from(listed: ListedUser) -> Self {
+        Self {
+            profile: listed.user.into(),
+            viewer: listed.relationship.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ProfilePage {
+    pub items: Vec<ListedProfile>,
+    /// Pass as `cursor` to get the next page; `null` at the end.
+    pub next_cursor: Option<String>,
+}
+
+// ---------------------------------------------------------------- posts
+
+/// The author shown on a post.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct AuthorView {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// An image on a post.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct MediaView {
+    pub id: String,
+    /// Full size (longest edge at most 2048 px).
+    pub url: String,
+    /// Smaller variant for feeds (longest edge at most 1080 px).
+    pub feed_url: String,
+    pub width: u32,
+    pub height: u32,
+    /// Placeholder to paint while the image loads.
+    pub blurhash: String,
+    /// Description for screen readers (may be empty).
+    pub alt: String,
+}
+
+impl From<MediaRecord> for MediaView {
+    fn from(media: MediaRecord) -> Self {
+        Self {
+            id: media.id,
+            url: format!("/media/{}", media.full_path),
+            feed_url: format!("/media/{}", media.feed_path),
+            width: u32::try_from(media.width).unwrap_or(0),
+            height: u32::try_from(media.height).unwrap_or(0),
+            blurhash: media.blurhash,
+            alt: media.alt,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct PostView {
+    pub id: String,
+    pub author: AuthorView,
+    pub body: String,
+    pub media: Vec<MediaView>,
+    /// The post this replies to, if any.
+    pub reply_to_id: Option<String>,
+    /// Username of the account being replied to (for "Replying to @…").
+    pub reply_to_username: Option<String>,
+    /// Top post of the conversation (its own ID for top-level posts).
+    pub root_id: String,
+    #[ts(type = "number")]
+    pub reply_count: i64,
+    /// Milliseconds since the Unix epoch.
+    #[ts(type = "number")]
+    pub created_at: i64,
+    /// A deleted post kept as a placeholder because it has replies. Its
+    /// body and media are empty.
+    pub deleted: bool,
+}
+
+impl From<PostRecord> for PostView {
+    fn from(post: PostRecord) -> Self {
+        Self {
+            id: post.id,
+            author: AuthorView {
+                id: post.author_id,
+                username: post.author_username,
+                display_name: post.author_display_name,
+                avatar_url: media_url(post.author_avatar_path),
+            },
+            body: post.body,
+            media: post.media.into_iter().map(MediaView::from).collect(),
+            reply_to_id: post.reply_to_id,
+            reply_to_username: post.reply_to_username,
+            root_id: post.root_id,
+            reply_count: post.reply_count,
+            created_at: post.created_at,
+            deleted: post.deleted_at.is_some(),
+        }
+    }
+}
+
+fn views(posts: Vec<PostRecord>) -> Vec<PostView> {
+    posts.into_iter().map(PostView::from).collect()
+}
+
+/// A page of posts, newest first.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct PostPage {
+    pub items: Vec<PostView>,
+    /// Pass as `cursor` to get the next page; `null` at the end.
+    pub next_cursor: Option<String>,
+}
+
+/// A post with its conversation, for the post page.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ThreadView {
+    /// From the top of the conversation down to the post's parent.
+    pub ancestors: Vec<PostView>,
+    pub post: PostView,
+    /// The author's own follow-ups (the rest of a thread they wrote).
+    pub continuation: Vec<PostView>,
+    /// Replies, oldest first.
+    pub replies: Vec<PostView>,
+}
+
+impl From<Thread> for ThreadView {
+    fn from(thread: Thread) -> Self {
+        Self {
+            ancestors: views(thread.ancestors),
+            post: thread.post.into(),
+            continuation: views(thread.continuation),
+            replies: views(thread.replies),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct DraftMedia {
+    /// ID returned by `POST /media`.
+    pub id: String,
+    #[serde(default)]
+    pub alt: String,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct DraftPost {
+    pub body: String,
+    #[serde(default)]
+    pub media: Vec<DraftMedia>,
+}
+
+/// One post, or a thread of several, optionally replying to a post.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct CreatePostsRequest {
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    pub posts: Vec<DraftPost>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct CreatedPosts {
+    /// The new posts in thread order.
+    pub posts: Vec<PostView>,
+}
+
+impl CreatedPosts {
+    pub(crate) fn new(posts: Vec<PostRecord>) -> Self {
+        Self {
+            posts: views(posts),
+        }
+    }
+}
+
+/// Query string for paged lists.
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+}
+
+impl PageQuery {
+    pub const DEFAULT_LIMIT: u32 = 20;
+    pub const MAX_LIMIT: u32 = 50;
+
+    pub fn limit(&self) -> u32 {
+        self.limit
+            .unwrap_or(Self::DEFAULT_LIMIT)
+            .clamp(1, Self::MAX_LIMIT)
+    }
 }
 
 // ---------------------------------------------------------------- auth

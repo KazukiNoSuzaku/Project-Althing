@@ -75,6 +75,17 @@ impl Writer {
             + Send
             + 'static,
     {
+        self.try_transaction(f).await
+    }
+
+    /// Like [`Writer::transaction`], but the closure can fail with a domain
+    /// error `E` (e.g. "that post was deleted"), which also rolls back.
+    pub async fn try_transaction<T, E, F>(&self, f: F) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<StorageError> + Send + 'static,
+        F: for<'c> FnOnce(&'c mut SqliteConnection) -> BoxFuture<'c, Result<T, E>> + Send + 'static,
+    {
         let (reply_tx, reply_rx) = oneshot::channel();
 
         let work = job(move |conn| {
@@ -93,13 +104,14 @@ impl Writer {
     }
 }
 
-async fn run_in_transaction<T, F>(conn: &mut SqliteConnection, f: F) -> Result<T, StorageError>
+async fn run_in_transaction<T, E, F>(conn: &mut SqliteConnection, f: F) -> Result<T, E>
 where
-    F: for<'c> FnOnce(&'c mut SqliteConnection) -> BoxFuture<'c, Result<T, StorageError>>,
+    E: From<StorageError>,
+    F: for<'c> FnOnce(&'c mut SqliteConnection) -> BoxFuture<'c, Result<T, E>>,
 {
-    let mut tx = conn.begin().await?;
+    let mut tx = conn.begin().await.map_err(StorageError::from)?;
     let value = f(&mut tx).await?; // an early return drops `tx`, which rolls back
-    tx.commit().await?;
+    tx.commit().await.map_err(StorageError::from)?;
     Ok(value)
 }
 

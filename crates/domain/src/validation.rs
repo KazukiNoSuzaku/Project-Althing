@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 /// A user-facing validation failure on a single field.
 ///
@@ -6,16 +6,24 @@ use std::fmt;
 /// message next to the right input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
-    pub field: &'static str,
+    pub field: Cow<'static, str>,
     pub message: String,
 }
 
 impl ValidationError {
     pub fn new(field: &'static str, message: impl Into<String>) -> Self {
         Self {
-            field,
+            field: Cow::Borrowed(field),
             message: message.into(),
         }
+    }
+
+    /// The same error reported against another field name, e.g. to point
+    /// at one item of a list (`posts.2.body`).
+    #[must_use]
+    pub fn at(mut self, field: String) -> Self {
+        self.field = Cow::Owned(field);
+        self
     }
 }
 

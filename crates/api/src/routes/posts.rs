@@ -1,0 +1,282 @@
+use althing_domain::{
+    ids::{MediaId, PostId},
+    post::{AltText, MAX_IMAGES_PER_POST, MAX_POSTS_PER_THREAD, PostBody, extract_mentions},
+    validation::Validator,
+};
+use althing_media::{MAX_UPLOAD_BYTES, ProcessedImage};
+use althing_storage::{
+    media::NewMedia,
+    posts::{CreatePostError, DeletePostError, NewPost, PostRecord, Timeline},
+};
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+
+use crate::{
+    ApiError, AppState,
+    auth::{AuthUser, MaybeAuthUser},
+    dto::{ApiJson, CreatePostsRequest, CreatedPosts, MediaView, PageQuery, PostPage, ThreadView},
+    routes::read_upload,
+};
+
+pub(crate) fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/media",
+            post(upload_media).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 64 * 1024)),
+        )
+        .route("/posts", post(create_posts))
+        .route("/posts/{id}", get(get_thread).delete(delete_post))
+        .route("/users/{username}/posts", get(user_posts))
+        .route("/feed/following", get(following_feed))
+        .route("/feed/latest", get(latest_feed))
+}
+
+/// `POST /media` — upload one image for a post (multipart `file` field).
+/// Returns its ID, to pass when creating the post.
+async fn upload_media(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, ApiJson<MediaView>), ApiError> {
+    let upload = read_upload(&mut multipart).await?;
+    let image = tokio::task::spawn_blocking(move || althing_media::process_post_image(&upload))
+        .await
+        .map_err(ApiError::internal)??;
+
+    let id = MediaId::new().to_string();
+    let full_path = format!("posts/{id}.{}", ProcessedImage::EXTENSION);
+    let feed_path = format!("posts/{id}_feed.{}", ProcessedImage::EXTENSION);
+    let (width, height) = (image.full.width, image.full.height);
+    state.media().save(&full_path, image.full.bytes).await?;
+    state.media().save(&feed_path, image.feed.bytes).await?;
+
+    let record = state
+        .db()
+        .media()
+        .create(NewMedia {
+            id,
+            owner_id: user.id,
+            full_path,
+            feed_path,
+            width,
+            height,
+            blurhash: image.blurhash,
+        })
+        .await?;
+    Ok((StatusCode::CREATED, ApiJson(record.into())))
+}
+
+/// `POST /posts` — publish a post or a thread, optionally as a reply.
+async fn create_posts(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    ApiJson(request): ApiJson<CreatePostsRequest>,
+) -> Result<(StatusCode, ApiJson<CreatedPosts>), ApiError> {
+    if request.posts.is_empty() {
+        return Err(ApiError::BadRequest("Nothing to post.".into()));
+    }
+    if request.posts.len() > MAX_POSTS_PER_THREAD {
+        return Err(ApiError::BadRequest(format!(
+            "A thread can have at most {MAX_POSTS_PER_THREAD} posts."
+        )));
+    }
+    if let Some(parent) = &request.reply_to
+        && parent.parse::<PostId>().is_err()
+    {
+        return Err(ApiError::NotFound("post"));
+    }
+
+    // Validate every post up front so the composer can mark all problems.
+    let mut validator = Validator::new();
+    let mut drafts = Vec::with_capacity(request.posts.len());
+    for (index, draft) in request.posts.into_iter().enumerate() {
+        if draft.media.len() > MAX_IMAGES_PER_POST {
+            validator.push(
+                althing_domain::validation::ValidationError::new(
+                    "media",
+                    format!("A post can have at most {MAX_IMAGES_PER_POST} images."),
+                )
+                .at(format!("posts.{index}.media")),
+            );
+            continue;
+        }
+        let body = validator.check(
+            PostBody::parse(&draft.body, !draft.media.is_empty())
+                .map_err(|e| e.at(format!("posts.{index}.body"))),
+        );
+        let mut media = Vec::with_capacity(draft.media.len());
+        for (position, item) in draft.media.into_iter().enumerate() {
+            let alt = validator.check(
+                AltText::parse(&item.alt)
+                    .map_err(|e| e.at(format!("posts.{index}.media.{position}.alt"))),
+            );
+            if let Some(alt) = alt {
+                media.push((item.id, alt));
+            }
+        }
+        if let Some(body) = body {
+            let mentions = extract_mentions(body.as_str());
+            drafts.push(NewPost {
+                body,
+                media,
+                mentions,
+            });
+        }
+    }
+    validator.finish().map_err(ApiError::Validation)?;
+
+    let ids = state
+        .db()
+        .posts()
+        .create_thread(&user.id, request.reply_to, drafts)
+        .await
+        .map_err(|error| match error {
+            CreatePostError::ParentNotFound => {
+                ApiError::Conflict("That post was deleted, so you can't reply to it.".into())
+            }
+            CreatePostError::Blocked => ApiError::Forbidden,
+            CreatePostError::MediaNotFound { post } => ApiError::field(
+                "media",
+                format!(
+                    "An image in post {} is no longer available. Remove it and add it again.",
+                    post + 1
+                ),
+            ),
+            CreatePostError::Storage(error) => error.into(),
+        })?;
+
+    let posts = state.db().posts().get_many(&user.id, &ids).await?;
+    Ok((StatusCode::CREATED, ApiJson(CreatedPosts::new(posts))))
+}
+
+/// `GET /posts/{id}` — a post with its conversation.
+async fn get_thread(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    Path(id): Path<String>,
+) -> Result<ApiJson<ThreadView>, ApiError> {
+    if id.parse::<PostId>().is_err() {
+        return Err(ApiError::NotFound("post"));
+    }
+    let thread = state
+        .db()
+        .posts()
+        .thread(viewer.id(), &id)
+        .await?
+        .ok_or(ApiError::NotFound("post"))?;
+    Ok(ApiJson(thread.into()))
+}
+
+/// `DELETE /posts/{id}` — delete one of your own posts.
+async fn delete_post(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let files = state
+        .db()
+        .posts()
+        .delete(&user.id, &id)
+        .await
+        .map_err(|error| match error {
+            DeletePostError::NotFound => ApiError::NotFound("post"),
+            DeletePostError::NotAuthor => ApiError::Forbidden,
+            DeletePostError::Storage(error) => error.into(),
+        })?;
+    for file in files {
+        state.media().remove(&file).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ProfileTimelineQuery {
+    #[serde(default)]
+    tab: ProfileTab,
+    #[serde(flatten)]
+    page: PageQuery,
+}
+
+#[derive(Debug, Default, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ProfileTab {
+    #[default]
+    Posts,
+    Replies,
+    Media,
+}
+
+/// `GET /users/{username}/posts?tab=posts|replies|media&cursor=`
+async fn user_posts(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    Path(username): Path<String>,
+    Query(query): Query<ProfileTimelineQuery>,
+) -> Result<ApiJson<PostPage>, ApiError> {
+    let author = state
+        .db()
+        .users()
+        .find_by_username(&username)
+        .await?
+        .ok_or(ApiError::NotFound("user"))?;
+    let timeline = match query.tab {
+        ProfileTab::Posts => Timeline::AuthorPosts(&author.id),
+        ProfileTab::Replies => Timeline::AuthorReplies(&author.id),
+        ProfileTab::Media => Timeline::AuthorMedia(&author.id),
+    };
+    page(&state, &viewer, timeline, &query.page).await
+}
+
+/// `GET /feed/following` — you and the accounts you follow, newest first.
+async fn following_feed(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    Query(query): Query<PageQuery>,
+) -> Result<ApiJson<PostPage>, ApiError> {
+    page(
+        &state,
+        &MaybeAuthUser(Some(user)),
+        Timeline::Following,
+        &query,
+    )
+    .await
+}
+
+/// `GET /feed/latest` — every top-level post, newest first. (Phase 3
+/// replaces this with a ranked "For you" feed.)
+async fn latest_feed(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    Query(query): Query<PageQuery>,
+) -> Result<ApiJson<PostPage>, ApiError> {
+    page(&state, &viewer, Timeline::Latest, &query).await
+}
+
+/// Fetches one more post than asked for, to know whether there's a next page.
+async fn page(
+    state: &AppState,
+    viewer: &MaybeAuthUser,
+    timeline: Timeline<'_>,
+    query: &PageQuery,
+) -> Result<ApiJson<PostPage>, ApiError> {
+    let limit = query.limit();
+    let mut posts: Vec<PostRecord> = state
+        .db()
+        .posts()
+        .timeline(viewer.id(), timeline, query.cursor.as_deref(), limit + 1)
+        .await?;
+    let next_cursor = if posts.len() > limit as usize {
+        posts.truncate(limit as usize);
+        posts.last().map(|post| post.id.clone())
+    } else {
+        None
+    };
+    Ok(ApiJson(PostPage {
+        items: posts.into_iter().map(Into::into).collect(),
+        next_cursor,
+    }))
+}

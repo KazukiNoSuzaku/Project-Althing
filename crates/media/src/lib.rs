@@ -86,6 +86,56 @@ pub fn process(input: &[u8], kind: ImageKind) -> Result<ProcessedImage, MediaErr
     encode_webp(&resized)
 }
 
+/// Longest edge of the full-size variant of a post image.
+pub const POST_FULL_EDGE: u32 = 2048;
+/// Longest edge of the variant shown in feeds (sharp on 2× screens at feed width).
+pub const POST_FEED_EDGE: u32 = 1080;
+
+/// An image attached to a post: two size variants plus a blurhash
+/// placeholder the client paints while the real image loads.
+#[cfg(feature = "encode")]
+#[derive(Debug)]
+pub struct PostImage {
+    pub full: ProcessedImage,
+    pub feed: ProcessedImage,
+    pub blurhash: String,
+}
+
+/// Validates and re-encodes a post image. The aspect ratio is kept; images
+/// are only ever scaled down.
+#[cfg(feature = "encode")]
+pub fn process_post_image(input: &[u8]) -> Result<PostImage, MediaError> {
+    let image = decode(input)?;
+    let full = fit_within(&image, POST_FULL_EDGE);
+    let feed = fit_within(&full, POST_FEED_EDGE);
+    let blurhash = blurhash_of(&feed)?;
+    Ok(PostImage {
+        full: encode_webp(&full)?,
+        feed: encode_webp(&feed)?,
+        blurhash,
+    })
+}
+
+/// Scales `image` down so its longest edge is at most `edge` pixels.
+#[cfg(feature = "encode")]
+fn fit_within(image: &DynamicImage, edge: u32) -> DynamicImage {
+    if image.width().max(image.height()) <= edge {
+        image.clone()
+    } else {
+        image.resize(edge, edge, image::imageops::FilterType::Lanczos3)
+    }
+}
+
+/// A 4×3 component blurhash, computed from a 32 px thumbnail (the hash only
+/// keeps low frequencies, so a tiny input gives the same result much faster).
+#[cfg(feature = "encode")]
+fn blurhash_of(image: &DynamicImage) -> Result<String, MediaError> {
+    let thumb = image.thumbnail(32, 32).to_rgba8();
+    let (width, height) = thumb.dimensions();
+    let (x, y) = if width >= height { (4, 3) } else { (3, 4) };
+    blurhash::encode(x, y, width, height, thumb.as_raw()).map_err(|_| MediaError::Encode)
+}
+
 /// A crop rectangle in fractions (0.0–1.0) of the upright image's width and
 /// height, so it doesn't depend on the resolution the user previewed at.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +237,21 @@ mod tests {
             .write_to(&mut out, ImageFormat::Png)
             .expect("encode png");
         out.into_inner()
+    }
+
+    #[test]
+    fn post_image_keeps_aspect_and_makes_variants() {
+        let result = process_post_image(&sample_png(3000, 1500)).expect("process");
+        assert_eq!((result.full.width, result.full.height), (2048, 1024));
+        assert_eq!((result.feed.width, result.feed.height), (1080, 540));
+        assert_eq!(result.blurhash.len(), 6 + 2 * (4 * 3 - 1));
+    }
+
+    #[test]
+    fn small_post_image_is_not_upscaled() {
+        let result = process_post_image(&sample_png(300, 200)).expect("process");
+        assert_eq!((result.full.width, result.full.height), (300, 200));
+        assert_eq!((result.feed.width, result.feed.height), (300, 200));
     }
 
     #[test]

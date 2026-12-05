@@ -37,7 +37,6 @@ async fn main() -> anyhow::Result<()> {
 
     // Background jobs watch this channel and stop when the sender is dropped.
     let (shutdown_tx, shutdown_rx) = watch::channel(());
-    let cleanup = spawn_session_cleanup(db.clone(), shutdown_rx);
 
     let state = AppState::new(
         db,
@@ -46,6 +45,7 @@ async fn main() -> anyhow::Result<()> {
             secure_cookies: config.secure_cookies,
         },
     );
+    let maintenance = spawn_maintenance(state.clone(), shutdown_rx);
     let app = althing_api::app(state, config.web_dir.as_deref());
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
@@ -62,25 +62,21 @@ async fn main() -> anyhow::Result<()> {
     // `Writer` handle is gone at this point, so the writer actor stops.
     tracing::info!("HTTP server stopped; stopping background jobs");
     drop(shutdown_tx);
-    if let Err(error) = cleanup.await {
-        tracing::error!(%error, "session cleanup task failed");
+    if let Err(error) = maintenance.await {
+        tracing::error!(%error, "maintenance task failed");
     }
     writer_task.shutdown(Duration::from_secs(10)).await;
     tracing::info!("shutdown complete");
     Ok(())
 }
 
-/// Deletes expired sessions once an hour.
-fn spawn_session_cleanup(db: Db, mut shutdown: watch::Receiver<()>) -> JoinHandle<()> {
+/// Runs housekeeping once an hour (see [`althing_api::run_maintenance`]).
+fn spawn_maintenance(state: AppState, mut shutdown: watch::Receiver<()>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
             tokio::select! {
-                _ = interval.tick() => match db.sessions().delete_expired().await {
-                    Ok(0) => {}
-                    Ok(count) => tracing::info!(count, "deleted expired sessions"),
-                    Err(error) => tracing::warn!(%error, "session cleanup failed"),
-                },
+                _ = interval.tick() => althing_api::run_maintenance(&state).await,
                 _ = shutdown.changed() => break,
             }
         }

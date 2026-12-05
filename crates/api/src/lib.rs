@@ -23,6 +23,28 @@ use tower_http::{
 pub use error::ApiError;
 pub use state::{ApiConfig, AppState};
 
+/// Periodic housekeeping: deletes expired sessions and post images that were
+/// uploaded but never posted (after a day). Safe to run at any time.
+pub async fn run_maintenance(state: &AppState) {
+    match state.db().sessions().delete_expired().await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "deleted expired sessions"),
+        Err(error) => tracing::warn!(%error, "session cleanup failed"),
+    }
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    match state.db().media().delete_unattached(DAY_MS).await {
+        Ok(files) => {
+            if !files.is_empty() {
+                tracing::info!(count = files.len() / 2, "deleted unused uploads");
+            }
+            for file in files {
+                state.media().remove(&file).await;
+            }
+        }
+        Err(error) => tracing::warn!(%error, "upload cleanup failed"),
+    }
+}
+
 /// Builds the complete HTTP application.
 ///
 /// * `/api/v1/*` — JSON API.

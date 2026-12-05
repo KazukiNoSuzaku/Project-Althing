@@ -113,7 +113,7 @@ impl IntoResponse for ApiError {
             Self::Validation(errors) => errors
                 .iter()
                 .map(|e| FieldError {
-                    field: e.field.to_owned(),
+                    field: e.field.to_string(),
                     message: e.message.clone(),
                 })
                 .collect(),

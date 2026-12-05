@@ -4,10 +4,28 @@
 //! `UserId` where a `PostId` is expected is a compile error. ULIDs sort by
 //! creation time, which lets IDs double as keyset-pagination cursors.
 
-use std::{fmt, str::FromStr};
+use std::{
+    fmt,
+    str::FromStr,
+    sync::{Mutex, PoisonError},
+};
 
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
+
+/// One generator for the whole process: IDs created within the same
+/// millisecond still sort in creation order (the random part is incremented
+/// instead of re-rolled), so "newest first" is always exact.
+static GENERATOR: Mutex<ulid::Generator> = Mutex::new(ulid::Generator::new());
+
+fn next_ulid() -> Ulid {
+    GENERATOR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .generate()
+        // Only fails after 2^80 IDs in one millisecond.
+        .unwrap_or_else(|_| Ulid::new())
+}
 
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
@@ -20,7 +38,13 @@ macro_rules! define_id {
             /// Generates a new, time-ordered identifier.
             #[must_use]
             pub fn new() -> Self {
-                Self(Ulid::new())
+                Self(next_ulid())
+            }
+
+            /// `count` new identifiers that sort in the order returned.
+            #[must_use]
+            pub fn sequence(count: usize) -> Vec<Self> {
+                (0..count).map(|_| Self::new()).collect()
             }
 
             #[must_use]
@@ -112,11 +136,15 @@ mod tests {
     }
 
     #[test]
-    fn ids_sort_by_creation_time() {
-        let first = PostId::new();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        let second = PostId::new();
-        assert!(first < second);
+    fn ids_sort_by_creation_time_even_within_a_millisecond() {
+        let ids: Vec<PostId> = (0..1000).map(|_| PostId::new()).collect();
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn sequences_are_strictly_ordered() {
+        let ids = PostId::sequence(100);
+        assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]

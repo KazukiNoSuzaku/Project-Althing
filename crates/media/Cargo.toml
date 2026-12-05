@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+blurhash = { version = "0.2.3", optional = true }
 image.workspace = true
 thiserror.workspace = true
 webp = { version = "0.3", default-features = false, optional = true }
@@ -15,7 +16,7 @@ webp = { version = "0.3", default-features = false, optional = true }
 # WebP encoding uses the native libwebp library, which the browser (WASM) build
 # doesn't need and can't compile. The server keeps it on.
 default = ["encode"]
-encode = ["dep:webp"]
+encode = ["dep:webp", "dep:blurhash"]
 
 [lints]
 workspace = true
