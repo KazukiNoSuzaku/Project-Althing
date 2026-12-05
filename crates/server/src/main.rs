@@ -3,9 +3,10 @@ mod telemetry;
 
 use std::time::Duration;
 
-use althing_api::AppState;
+use althing_api::{ApiConfig, AppState};
 use althing_storage::{Db, DbConfig};
 use anyhow::Context;
+use tokio::{sync::watch, task::JoinHandle};
 
 use crate::config::Config;
 
@@ -28,8 +29,24 @@ async fn main() -> anyhow::Result<()> {
             "no frontend build found; serving the API only (run `pnpm build` in web/, or use `pnpm dev`)"
         ),
     }
+    if !config.secure_cookies {
+        tracing::warn!(
+            "session cookies are not marked Secure (fine for local HTTP development only)"
+        );
+    }
 
-    let app = althing_api::app(AppState::new(db), config.web_dir.as_deref());
+    // Background jobs watch this channel and stop when the sender is dropped.
+    let (shutdown_tx, shutdown_rx) = watch::channel(());
+    let cleanup = spawn_session_cleanup(db.clone(), shutdown_rx);
+
+    let state = AppState::new(
+        db,
+        ApiConfig {
+            media_dir: config.media_dir(),
+            secure_cookies: config.secure_cookies,
+        },
+    );
+    let app = althing_api::app(state, config.web_dir.as_deref());
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
         .await
@@ -41,12 +58,33 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("HTTP server error")?;
 
-    // The router (and with it every `Writer` handle) has been dropped, so the
-    // writer actor drains its queue and stops.
-    tracing::info!("HTTP server stopped; finishing queued database writes");
+    // Stop background jobs, then let the writer finish its queue. Every
+    // `Writer` handle is gone at this point, so the writer actor stops.
+    tracing::info!("HTTP server stopped; stopping background jobs");
+    drop(shutdown_tx);
+    if let Err(error) = cleanup.await {
+        tracing::error!(%error, "session cleanup task failed");
+    }
     writer_task.shutdown(Duration::from_secs(10)).await;
     tracing::info!("shutdown complete");
     Ok(())
+}
+
+/// Deletes expired sessions once an hour.
+fn spawn_session_cleanup(db: Db, mut shutdown: watch::Receiver<()>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60 * 60));
+        loop {
+            tokio::select! {
+                _ = interval.tick() => match db.sessions().delete_expired().await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "deleted expired sessions"),
+                    Err(error) => tracing::warn!(%error, "session cleanup failed"),
+                },
+                _ = shutdown.changed() => break,
+            }
+        }
+    })
 }
 
 /// Resolves on Ctrl+C or (on Unix) SIGTERM.

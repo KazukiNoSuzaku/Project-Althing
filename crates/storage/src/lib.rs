@@ -6,6 +6,8 @@
 
 mod db;
 mod error;
+pub mod sessions;
+pub mod users;
 mod writer;
 
 pub use db::{Db, DbConfig};

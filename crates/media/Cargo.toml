@@ -1,0 +1,21 @@
+[package]
+name = "althing-media"
+description = "Image processing for Althing: format sniffing, orientation, resizing, WebP encoding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+image.workspace = true
+thiserror.workspace = true
+webp = { version = "0.3", default-features = false, optional = true }
+
+[features]
+# WebP encoding uses the native libwebp library, which the browser (WASM) build
+# doesn't need and can't compile. The server keeps it on.
+default = ["encode"]
+encode = ["dep:webp"]
+
+[lints]
+workspace = true

@@ -72,6 +72,20 @@
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
 
+  --animate-toast-in: toast-in 220ms var(--ease-spring);
+  --animate-shake: shake 360ms ease-in-out;
+
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(12px) scale(0.96); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-6px); }
+    40%, 80% { transform: translateX(6px); }
+  }
+
   @keyframes shimmer {
     0% { opacity: 1; }
     50% { opacity: 0.45; }
@@ -113,4 +127,21 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.toast-enter {
+  @apply animate-toast-in;
+}
+
+.shake {
+  @apply animate-shake;
+}
+
+/* Native <dialog>: fade the backdrop in. */
+dialog::backdrop {
+  animation: backdrop-in 160ms ease-out;
+}
+
+@keyframes backdrop-in {
+  from { opacity: 0; }
 }

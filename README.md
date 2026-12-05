@@ -9,7 +9,11 @@ real-time notifications and a ranked feed.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/ROADMAP.md](docs/ROADMAP.md) for progress.
 
 ## Prerequisites
-- Rust (stable), installed with [rustup](https://rustup.rs)
+- Rust (stable), installed with [rustup](https://rustup.rs), plus the WebAssembly target and bindgen CLI:
+  ```sh
+  rustup target add wasm32-unknown-unknown
+  cargo install wasm-bindgen-cli --version 0.2.130 --locked   # must match Cargo.lock
+  ```
 - Node.js 20+ and pnpm
 
 ## Run in development
@@ -20,7 +24,8 @@ cp .env.example .env
 # Terminal 1: API server on :8080
 cargo run -p althing-server
 
-# Terminal 2: UI with hot reload on :5173 (forwards /api to :8080)
+# Terminal 2: UI with hot reload on :5173 (forwards /api to :8080).
+# `pnpm dev` first compiles the Rust image module to WebAssembly.
 cd web && pnpm install && pnpm dev
 ```
 
@@ -40,7 +45,7 @@ Open http://localhost:8080. The Rust server serves the built UI.
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace            # also regenerates web/src/api/generated (TypeScript types)
 (cd web && pnpm typecheck && pnpm build)
 ```
 
@@ -49,9 +54,12 @@ cargo test --workspace
 ```
 crates/domain    core types (IDs, validated values); no I/O
 crates/storage   SQLite setup, writer actor, migrations, repositories
-crates/api       Axum routes, middleware, error mapping
+crates/media     image decoding, cropping and WebP encoding (shared with the browser)
+crates/api       Axum routes, auth and sessions, middleware, error mapping
+crates/wasm      Rust compiled to WebAssembly: image preparation in the browser
 crates/server    the `althing` binary: config, logging, startup and shutdown
 migrations/      SQL migrations (embedded into the binary)
+scripts/         build helpers (WASM build)
 web/             React frontend
 docs/            architecture, roadmap, architecture decision records
 ```

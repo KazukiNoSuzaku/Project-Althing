@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { HeaderTabs, PageHeader } from "../components/layout/PageHeader";
 import { FeedSkeleton } from "../components/ui/Skeleton";
-import { api } from "../lib/api";
+import { api } from "../api/client";
 
 const FEED_TABS = [
   { id: "for-you", label: "For You" },
@@ -28,7 +28,7 @@ export function HomePage() {
       <PageHeader title="Home">
         <HeaderTabs tabs={FEED_TABS} active={tab} onChange={changeTab} />
       </PageHeader>
-      <ServerStatus />
+      {import.meta.env.DEV && <ServerStatus />}
       {/* Real posts arrive in Phase 3; the skeleton shows the final layout. */}
       <FeedSkeleton count={6} />
     </>

@@ -4,8 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "wasm": "bash ../scripts/build-wasm.sh",
+    "dev": "pnpm wasm && vite",
+    "build": "pnpm wasm && tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview"
   },

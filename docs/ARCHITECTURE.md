@@ -26,9 +26,11 @@ One Rust binary (Tokio + Axum)
 |---|---|---|
 | `domain` | Entities, newtype IDs, validated value types, domain events. No I/O. | — |
 | `storage` | SQLite connection setup, writer actor, migrations, repositories | `domain` |
-| `api` | Axum routers, extractors, request and response types, error mapping, middleware | `domain`, `storage` |
-| `server` | Configuration, logging, wiring everything together, shutdown | all |
-| *(later)* `media`, `search`, `realtime`, `feed`, `analytics`, `worker`, `wasm-client` | See [ROADMAP](ROADMAP.md) | |
+| `media` | Image decoding (format sniffing, size limits, EXIF orientation), cropping, WebP encoding | — |
+| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware | `domain`, `storage`, `media` |
+| `server` | Configuration, logging, wiring everything together, background jobs, shutdown | all |
+| `wasm` | The `media` crate's decode and crop code compiled to WebAssembly for the browser (without the native WebP encoder) | `media` |
+| *(later)* `search`, `realtime`, `feed`, `analytics`, `worker` | See [ROADMAP](ROADMAP.md) | |
 
 Dependencies point one way only: `domain` sits at the bottom and depends on nothing.
 
@@ -44,3 +46,11 @@ Dependencies point one way only: `domain` sits at the bottom and depends on noth
 - **Pagination** is keyset (cursor) based everywhere; never `OFFSET`.
 - **Errors**: every API error is returned as `{"error": {"code": "not_found", "message": "..."}}`.
 - **Side effects** (notifications, counters, indexing) go through the `outbox_events` table in the same transaction as the write that caused them.
+
+## Authentication and security
+- **Passwords:** Argon2id with the OWASP-recommended parameters, hashed on Tokio's blocking pool. Logging in to an unknown account still runs a full hash, so response timing doesn't reveal which usernames exist.
+- **Sessions:** a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` outside local development). The database stores only the token's SHA-256 hash. Sessions last 30 days; an hourly job deletes expired ones.
+- **CSRF:** every request that changes data must carry the `X-Althing-CSRF` header. A page on another site can't add custom headers to a cross-origin request without a CORS preflight, which this server never approves.
+- **Uploads:** the file type is detected from the bytes, decoding has dimension and memory limits, and every image is re-encoded to WebP, which strips metadata. Uploaded files are served under `/media` with names that can't collide and long-lived caching.
+- **Validation:** every input is parsed into a domain type (`Username`, `Email`, `Bio` …). All invalid fields are reported together, so a form can highlight each one.
+- *Planned (Phase 8):* rate limiting for login and sign-up.

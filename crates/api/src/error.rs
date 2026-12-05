@@ -1,26 +1,40 @@
+use althing_domain::validation::ValidationError;
+use althing_media::MediaError;
 use althing_storage::StorageError;
 use axum::{
     Json,
+    extract::rejection::JsonRejection,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+
+use crate::dto::{ApiErrorBody, ApiErrorDetail, FieldError};
 
 /// Every error an API handler can return.
 ///
-/// Serialized as `{"error": {"code": "...", "message": "..."}}`. The `code` is
-/// stable and machine-readable; the `message` is safe to show to users.
-/// Internal details are logged, never sent to the client.
+/// Serialized as `{"error": {"code", "message", "fields"}}`. The `code` is
+/// stable and machine-readable; the `message` is safe to show to users;
+/// `fields` lists per-field problems for forms. Internal details are logged,
+/// never sent to the client.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
-    #[error("you need to log in to do that")]
+    #[error("Please fix the highlighted fields.")]
+    Validation(Vec<ValidationError>),
+
+    #[error("That username/email and password don't match.")]
+    InvalidCredentials,
+
+    #[error("You need to log in to do that.")]
     Unauthorized,
 
-    #[error("you don't have permission to do that")]
+    #[error("You don't have permission to do that.")]
     Forbidden,
+
+    #[error("This request was blocked for your security. Refresh the page and try again.")]
+    CsrfRejected,
 
     #[error("{0} not found")]
     NotFound(&'static str),
@@ -28,53 +42,117 @@ pub enum ApiError {
     #[error("{0}")]
     Conflict(String),
 
-    #[error("you're doing that too often, try again in a moment")]
+    #[error("That file is too large. The maximum is 10 MB.")]
+    PayloadTooLarge,
+
+    #[error("{0}")]
+    InvalidImage(String),
+
+    #[error("You're doing that too often. Try again in a moment.")]
     RateLimited,
 
-    #[error("something went wrong on our side")]
+    #[error("Something went wrong on our side. Please try again.")]
     Storage(#[from] StorageError),
+
+    #[error("Something went wrong on our side. Please try again.")]
+    Internal(String),
 }
 
 impl ApiError {
+    /// Wraps an unexpected internal failure; the detail is logged, not returned.
+    pub fn internal(detail: impl std::fmt::Display) -> Self {
+        Self::Internal(detail.to_string())
+    }
+
+    /// A single-field validation error.
+    pub fn field(field: &'static str, message: impl Into<String>) -> Self {
+        Self::Validation(vec![ValidationError::new(field, message)])
+    }
+
     fn status(&self) -> StatusCode {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Validation(_) | Self::InvalidImage(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::InvalidCredentials | Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden | Self::CsrfRejected => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Storage(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
     fn code(&self) -> &'static str {
         match self {
             Self::BadRequest(_) => "bad_request",
+            Self::Validation(_) => "validation",
+            Self::InvalidCredentials => "invalid_credentials",
             Self::Unauthorized => "unauthorized",
             Self::Forbidden => "forbidden",
+            Self::CsrfRejected => "csrf",
             Self::NotFound(_) => "not_found",
             Self::Conflict(_) => "conflict",
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::InvalidImage(_) => "invalid_image",
             Self::RateLimited => "rate_limited",
-            Self::Storage(_) => "internal",
+            Self::Storage(_) | Self::Internal(_) => "internal",
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        if let Self::Storage(source) = &self {
-            tracing::error!(error = %source, "storage error while handling request");
+        match &self {
+            Self::Storage(source) => tracing::error!(error = %source, "storage error"),
+            Self::Internal(detail) => tracing::error!(%detail, "internal error"),
+            _ => {}
         }
 
-        let body = json!({
-            "error": {
-                "code": self.code(),
-                "message": self.to_string(),
-            }
-        });
+        let fields = match &self {
+            Self::Validation(errors) => errors
+                .iter()
+                .map(|e| FieldError {
+                    field: e.field.to_owned(),
+                    message: e.message.clone(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+
+        let body = ApiErrorBody {
+            error: ApiErrorDetail {
+                code: self.code().to_owned(),
+                message: self.to_string(),
+                fields,
+            },
+        };
 
         (self.status(), Json(body)).into_response()
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        Self::BadRequest(rejection.body_text())
+    }
+}
+
+impl From<MediaError> for ApiError {
+    fn from(error: MediaError) -> Self {
+        match error {
+            MediaError::TooLarge => Self::PayloadTooLarge,
+            MediaError::Encode => Self::internal(error),
+            other => Self::InvalidImage(capitalize(&other.to_string())),
+        }
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
     }
 }
 

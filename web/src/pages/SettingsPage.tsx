@@ -1,7 +1,9 @@
 import clsx from "clsx";
-import { Monitor, Moon, Sun } from "lucide-react";
+import { LogOut, Monitor, Moon, Sun } from "lucide-react";
 
 import { PageHeader } from "../components/layout/PageHeader";
+import { Button } from "../components/ui/Button";
+import { useLogout, useMe } from "../features/auth/session";
 import { useTheme, type ThemePreference } from "../theme/ThemeProvider";
 
 const THEME_OPTIONS: { id: ThemePreference; label: string; icon: typeof Sun }[] = [
@@ -12,6 +14,8 @@ const THEME_OPTIONS: { id: ThemePreference; label: string; icon: typeof Sun }[] 
 
 export function SettingsPage() {
   const { preference, setPreference } = useTheme();
+  const me = useMe();
+  const logout = useLogout();
 
   return (
     <>
@@ -41,6 +45,24 @@ export function SettingsPage() {
             );
           })}
         </div>
+      </section>
+
+      <section className="border-t border-border px-4 py-5">
+        <h2 className="text-lg font-extrabold">Account</h2>
+        <dl className="mt-3 space-y-3">
+          <div>
+            <dt className="text-sm text-muted">Username</dt>
+            <dd className="font-medium">@{me.profile.username}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-muted">Email</dt>
+            <dd className="font-medium">{me.email}</dd>
+          </div>
+        </dl>
+        <Button variant="secondary" className="mt-5" onClick={() => logout.mutate()} loading={logout.isPending}>
+          <LogOut className="size-4" />
+          Log out
+        </Button>
       </section>
     </>
   );

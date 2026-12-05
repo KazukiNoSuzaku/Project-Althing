@@ -39,16 +39,17 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] CI: `fmt`, `clippy`, tests, frontend type check and build
 
 ## Phase 1: Identity and profiles
-- [ ] `users`, `sessions` migrations
-- [ ] Domain types: `Username`, `Email`, `DisplayName`, `Bio` (validated on construction)
-- [ ] Argon2id password hashing (run on `spawn_blocking`)
-- [ ] Sign up, log in, log out with HttpOnly session cookies; `AuthUser` extractor
-- [ ] CSRF protection for requests that change data
-- [ ] `GET /users/{username}`, `PATCH /users/me`
-- [ ] Media crate v1: avatar and banner upload (check file type from its bytes, re-encode to WebP)
-- [ ] WASM crate v1: crop and compress images in the browser
-- [ ] UI: sign-up and log-in flows with inline validation, profile page header, edit-profile dialog with live preview
-- [ ] `ts-rs` generates TypeScript types from the API's Rust types
+- [x] `users`, `sessions` migrations
+- [x] Domain types: `Username`, `Email`, `DisplayName`, `Bio`, `Location`, `Website`, `Password` (validated on construction; `Password` is redacted in logs)
+- [x] Argon2id password hashing (run on `spawn_blocking`), with timing protection for unknown accounts
+- [x] Sign up, log in (username or email), log out with HttpOnly session cookies; `AuthUser` extractor
+- [x] CSRF protection for requests that change data
+- [x] `GET /users/{username}`, `PATCH /users/me`, live username availability check
+- [x] Media crate: avatar and banner upload (file type from bytes, EXIF orientation, re-encode to WebP); old files deleted on replace
+- [x] WASM crate: crop, resize and compress images in the browser, using the same Rust code as the server
+- [x] UI: sign-up and log-in with inline validation, password strength, show/hide password; profile page; edit-profile dialog with photo cropper and unsaved-changes guard; account menu
+- [x] `ts-rs` generates the frontend's TypeScript types from the API's Rust types; CI fails if they're stale
+- [x] Hourly cleanup of expired sessions
 
 ## Phase 2: Posts and the social graph
 - [ ] `posts`, `post_media`, `follows`, `blocks`, `mentions` migrations
@@ -90,6 +91,7 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [ ] Keyboard shortcuts, accessibility audit (axe), focus management
 - [ ] Installable PWA, offline feed cache, queue for posts written offline
 - [ ] Safety: mute users, mute words, reports, controls on who can reply
+- [ ] Rate limiting on login, sign-up and posting
 - [ ] Animations (shared-element transitions, spring animation on like), undo send, drafts, link previews (with SSRF protection)
 
 ## Phase 9: Proof and delivery
