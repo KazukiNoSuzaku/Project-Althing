@@ -1,0 +1,14 @@
+//! SQLite storage for Althing.
+//!
+//! Reads go through a pool of read-only connections. Writes go through the
+//! [`Writer`] actor, which owns the single write connection (SQLite allows only
+//! one writer at a time) and runs submitted transactions one after another.
+
+mod db;
+mod error;
+mod writer;
+
+pub use db::{Db, DbConfig};
+pub use error::StorageError;
+pub use sqlx::{SqliteConnection, SqlitePool};
+pub use writer::{BoxFuture, Writer, WriterTask};

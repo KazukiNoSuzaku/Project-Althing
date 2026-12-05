@@ -1,0 +1,24 @@
+[package]
+name = "althing-server"
+description = "The Althing server binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "althing"
+path = "src/main.rs"
+
+[dependencies]
+althing-api.workspace = true
+althing-storage.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+dotenvy.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

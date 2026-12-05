@@ -1,0 +1,25 @@
+[package]
+name = "althing-api"
+description = "HTTP API for Althing: Axum routers, extractors, error mapping, middleware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+althing-domain.workspace = true
+althing-storage.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

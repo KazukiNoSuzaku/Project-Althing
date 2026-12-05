@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Runtime data (database, media, search index)
+/data/
+
+# Environment
+.env
+
+# Frontend
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+
+# OS / editors
+.DS_Store
+.idea/

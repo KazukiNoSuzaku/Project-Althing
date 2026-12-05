@@ -1,0 +1,21 @@
+[package]
+name = "althing-storage"
+description = "SQLite storage for Althing: connection setup, single-writer actor, migrations, repositories"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+althing-domain.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
