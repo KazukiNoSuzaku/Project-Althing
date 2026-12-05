@@ -43,8 +43,8 @@ Open http://localhost:8080. The Rust server serves the built UI.
 ## Load a large demo dataset
 
 ```sh
-cargo run --release -p althing-seed -- --data-dir data   # 50k users, 1M posts, millions of likes
-cargo run --release -p althing-seed -- --data-dir data --users 5000 --posts 100000   # quicker
+cargo run --release -p althing-seed -- --data-dir data   # 50k users, 1M posts, ~10M likes: ~25 min, ~4 GB
+cargo run --release -p althing-seed -- --data-dir data --users 5000 --posts 100000   # ~1 min
 ```
 
 The data directory must be empty (stop the server first). Follower counts
