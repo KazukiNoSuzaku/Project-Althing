@@ -35,7 +35,9 @@ impl Config {
             web_dir: web_dir.is_dir().then_some(web_dir),
             read_pool_size,
             log_json: matches!(
-                env_or("ALTHING_LOG_JSON", "false").to_ascii_lowercase().as_str(),
+                env_or("ALTHING_LOG_JSON", "false")
+                    .to_ascii_lowercase()
+                    .as_str(),
                 "1" | "true" | "yes"
             ),
         })

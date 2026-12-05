@@ -11,19 +11,19 @@ Legend: `[x]` done · `[~]` written, not yet verified · `[ ]` not started
 Goal: a running Rust server and React app shell, with the infrastructure every later phase depends on.
 
 **Backend**
-- [~] Cargo workspace (`domain`, `storage`, `api`, `server` crates), shared lints, pinned toolchain
-- [~] Configuration from environment variables / `.env`
-- [~] Structured logging with `tracing` (pretty in development, JSON in production)
-- [~] SQLite: WAL mode, pragmas, read pool
-- [~] **Single-writer actor**: one Tokio task owns the only write connection; callers send transactions over a channel
-- [~] Embedded migrations (`sqlx::migrate!`) and the `outbox_events` table
-- [~] Newtype IDs (ULID-based) in the domain crate
-- [~] One API error type with a consistent JSON error format
-- [~] Tower middleware: request ID, tracing spans, compression
-- [~] `GET /api/v1/health`
-- [~] Serving the built frontend, with fallback to `index.html` for client-side routes
-- [~] Graceful shutdown (stop accepting requests → let in-flight requests finish → flush the writer)
-- [~] Tests: writer actor serializes concurrent writes; health endpoint integration test
+- [x] Cargo workspace (`domain`, `storage`, `api`, `server` crates), shared lints, pinned toolchain
+- [x] Configuration from environment variables / `.env`
+- [x] Structured logging with `tracing` (pretty in development, JSON in production)
+- [x] SQLite: WAL mode, pragmas, read pool
+- [x] **Single-writer actor**: one Tokio task owns the only write connection; callers send transactions over a channel
+- [x] Embedded migrations (`sqlx::migrate!`) and the `outbox_events` table
+- [x] Newtype IDs (ULID-based) in the domain crate
+- [x] One API error type with a consistent JSON error format
+- [x] Tower middleware: request ID, tracing spans, compression
+- [x] `GET /api/v1/health`
+- [x] Serving the built frontend, with fallback to `index.html` for client-side routes
+- [x] Graceful shutdown (stop accepting requests → let in-flight requests finish → flush the writer)
+- [x] Tests: writer actor serializes concurrent writes; health endpoint integration test
 
 **Frontend**
 - [x] Vite + React + TypeScript + Tailwind v4
@@ -36,7 +36,7 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 
 **Project**
 - [x] Roadmap, architecture overview, architecture decision records
-- [~] CI: `fmt`, `clippy`, tests, frontend type check and build
+- [x] CI: `fmt`, `clippy`, tests, frontend type check and build
 
 ## Phase 1: Identity and profiles
 - [ ] `users`, `sessions` migrations

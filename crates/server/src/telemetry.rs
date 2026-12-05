@@ -5,7 +5,8 @@ const DEFAULT_FILTER: &str =
 
 /// Initializes logging. `RUST_LOG` overrides the default filter.
 pub fn init(json: bool) {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
     let registry = tracing_subscriber::registry().with(filter);
 
     if json {

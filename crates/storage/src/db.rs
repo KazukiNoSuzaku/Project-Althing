@@ -3,7 +3,9 @@ use std::{path::PathBuf, time::Duration};
 use sqlx::{
     ConnectOptions,
     migrate::Migrator,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous},
+    sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+    },
 };
 
 use crate::{StorageError, Writer, WriterTask};

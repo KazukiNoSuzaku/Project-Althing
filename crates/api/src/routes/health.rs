@@ -12,7 +12,9 @@ pub(crate) struct HealthResponse {
 }
 
 /// `GET /api/v1/health` — liveness and readiness in one cheap call.
-pub(crate) async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
+pub(crate) async fn health(
+    State(state): State<AppState>,
+) -> Result<Json<HealthResponse>, ApiError> {
     state.db().ping().await?;
 
     Ok(Json(HealthResponse {

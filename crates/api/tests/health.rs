@@ -18,7 +18,9 @@ async fn test_app() -> (tempfile::TempDir, axum::Router) {
 }
 
 async fn json_body(response: axum::response::Response) -> serde_json::Value {
-    let bytes = to_bytes(response.into_body(), 64 * 1024).await.expect("body");
+    let bytes = to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
     serde_json::from_slice(&bytes).expect("json")
 }
 
@@ -44,7 +46,11 @@ async fn unknown_api_route_returns_json_404() {
     let (_dir, app) = test_app().await;
 
     let response = app
-        .oneshot(Request::get("/api/v1/does-not-exist").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/api/v1/does-not-exist")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
 
