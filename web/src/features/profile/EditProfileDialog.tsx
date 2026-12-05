@@ -144,7 +144,7 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
         event.preventDefault(); // Esc: confirm before discarding edits
         requestClose();
       }}
-      className="m-0 h-dvh max-h-none w-full max-w-none bg-bg text-fg backdrop:bg-overlay sm:m-auto sm:h-[min(44rem,90dvh)] sm:max-w-[600px] sm:rounded-card"
+      className="m-0 h-dvh max-h-none w-full max-w-none bg-bg text-fg sm:m-auto sm:h-[min(46rem,92dvh)] sm:max-w-[600px] sm:rounded-lg sm:border sm:border-line"
     >
       {cropping ? (
         <ImageCropper
@@ -158,15 +158,14 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
         />
       ) : (
         <div className="flex h-full flex-col">
-          <header className="flex items-center gap-4 px-4 py-3">
-            <button type="button" onClick={requestClose} className="rounded-full p-2 hover:bg-surface-hover" aria-label="Close">
-              <X className="size-5" />
+          <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2 pr-4">
+            <button type="button" onClick={requestClose} className="icon-btn" aria-label="Close">
+              <X className="size-5" strokeWidth={1.8} />
             </button>
-            <h2 id="edit-profile-title" className="flex-1 text-xl font-bold">
+            <h2 id="edit-profile-title" className="flex-1 text-[19px] font-semibold tracking-[-0.025em]">
               Edit profile
             </h2>
             <Button
-              variant="inverted"
               size="sm"
               onClick={() => save.mutate()}
               loading={save.isPending}
@@ -180,34 +179,34 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
             {/* Header image */}
             <div className="relative aspect-[3/1] bg-surface">
               {bannerUrl && <img src={bannerUrl} alt="" className="size-full object-cover" />}
-              <div className="absolute inset-0 flex items-center justify-center gap-3 bg-black/25">
+              <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/20">
                 <ImageButton label="Change header photo" onClick={() => fileInputs.banner.current?.click()}>
-                  <Camera className="size-5" />
+                  <Camera className="size-[18px]" strokeWidth={1.8} />
                 </ImageButton>
                 {bannerUrl && (
                   <ImageButton
                     label="Remove header photo"
                     onClick={() => setImages((c) => ({ ...c, banner: { kind: "remove" } }))}
                   >
-                    <X className="size-5" />
+                    <X className="size-[18px]" strokeWidth={1.8} />
                   </ImageButton>
                 )}
               </div>
             </div>
 
             {/* Profile photo */}
-            <div className="relative -mt-12 ml-4 w-fit">
-              <Avatar user={profile} src={preview("avatar")} className="size-24 border-4 border-bg text-5xl" />
-              <div className="absolute inset-1 flex items-center justify-center gap-1 rounded-full bg-black/30">
+            <div className="relative -mt-12 ml-4 w-fit sm:ml-6">
+              <Avatar user={profile} src={preview("avatar")} className="size-24 rounded-lg border-4 border-bg text-5xl" />
+              <div className="absolute inset-1 flex items-center justify-center rounded-md bg-black/25">
                 <ImageButton label="Change profile photo" onClick={() => fileInputs.avatar.current?.click()}>
-                  <Camera className="size-5" />
+                  <Camera className="size-[18px]" strokeWidth={1.8} />
                 </ImageButton>
               </div>
             </div>
             {preview("avatar") && (
               <button
                 type="button"
-                className="mt-1 ml-4 text-sm font-semibold text-muted hover:text-danger"
+                className="mt-2 ml-4 text-[13px] font-medium text-muted underline-offset-4 hover:text-danger hover:underline sm:ml-6"
                 onClick={() => setImages((c) => ({ ...c, avatar: { kind: "remove" } }))}
               >
                 Remove photo
@@ -217,7 +216,7 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
             <input ref={fileInputs.avatar} type="file" accept={ACCEPTED_TYPES} hidden onChange={(e) => pickFile("avatar", e)} />
             <input ref={fileInputs.banner} type="file" accept={ACCEPTED_TYPES} hidden onChange={(e) => pickFile("banner", e)} />
 
-            <div className="px-4 pt-4 pb-6">
+            <div className="px-4 pt-6 pb-6 sm:px-6">
               <TextField label="Name" value={fields.display_name} onChange={set("display_name")} maxChars={LIMITS.display_name} error={fieldErrors.display_name} />
               <TextAreaField label="Bio" value={fields.bio} onChange={set("bio")} maxChars={LIMITS.bio} error={fieldErrors.bio} />
               <TextField label="Location" value={fields.location} onChange={set("location")} maxChars={LIMITS.location} error={fieldErrors.location} />
@@ -239,15 +238,15 @@ export function EditProfileDialog({ me, onClose }: { me: CurrentUser; onClose: (
 
       {confirmDiscard && (
         <div className="absolute inset-0 z-10 grid place-items-center bg-overlay p-6">
-          <div role="alertdialog" aria-labelledby="discard-title" className="w-full max-w-xs rounded-card bg-elevated p-6 shadow-xl">
-            <h3 id="discard-title" className="text-xl font-bold">
+          <div role="alertdialog" aria-labelledby="discard-title" className="enter w-full max-w-[320px] rounded-lg border border-line bg-elevated p-6">
+            <h3 id="discard-title" className="text-[22px] font-semibold tracking-[-0.03em]">
               Discard changes?
             </h3>
-            <p className="mt-2 text-muted">Your edits won't be saved.</p>
-            <Button className="mt-6 w-full bg-danger! text-white!" onClick={onClose}>
+            <p className="mt-2 text-[15px] text-muted">Your edits to this profile won't be saved.</p>
+            <Button variant="danger" className="mt-6 w-full" onClick={onClose}>
               Discard
             </Button>
-            <Button variant="secondary" className="mt-3 w-full" onClick={() => setConfirmDiscard(false)} autoFocus>
+            <Button variant="secondary" className="mt-2 w-full" onClick={() => setConfirmDiscard(false)} autoFocus>
               Keep editing
             </Button>
           </div>
@@ -264,7 +263,7 @@ function ImageButton({ label, onClick, children }: { label: string; onClick: () 
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="grid size-11 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm transition hover:bg-black/45"
+      className="grid size-10 place-items-center rounded-sm bg-[#141413]/75 text-white transition-colors duration-150 hover:bg-[#141413]"
     >
       {children}
     </button>

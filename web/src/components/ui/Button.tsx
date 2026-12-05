@@ -3,21 +3,8 @@ import type { ButtonHTMLAttributes } from "react";
 
 import { Spinner } from "./Spinner";
 
-type Variant = "primary" | "secondary" | "ghost" | "inverted";
+type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md" | "lg";
-
-const VARIANTS: Record<Variant, string> = {
-  primary: "bg-accent text-accent-fg hover:bg-accent-hover",
-  secondary: "border border-border bg-transparent text-fg hover:bg-surface-hover",
-  ghost: "bg-transparent text-fg hover:bg-surface-hover",
-  inverted: "bg-fg text-bg hover:opacity-90",
-};
-
-const SIZES: Record<Size, string> = {
-  sm: "h-8 px-4 text-sm",
-  md: "h-10 px-5",
-  lg: "h-12 px-6 text-lg",
-};
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
@@ -26,6 +13,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
 }
 
+/** The one button. Styles live in index.css (`.btn`), so every button moves the same way. */
 export function Button({
   variant = "primary",
   size = "md",
@@ -42,10 +30,10 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={clsx(
-        "relative inline-flex items-center justify-center rounded-pill font-bold transition",
-        "active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
-        VARIANTS[variant],
-        SIZES[size],
+        "btn relative",
+        `btn-${variant}`,
+        size === "sm" && "btn-sm",
+        size === "lg" && "btn-lg",
         className,
       )}
       {...rest}
@@ -53,7 +41,7 @@ export function Button({
       <span className={clsx("inline-flex items-center gap-2", loading && "invisible")}>{children}</span>
       {loading && (
         <span className="absolute inset-0 grid place-items-center">
-          <Spinner className="size-5" />
+          <Spinner className="size-4" />
         </span>
       )}
     </button>

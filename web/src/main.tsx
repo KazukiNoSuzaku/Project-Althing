@@ -6,6 +6,8 @@ import { RouterProvider } from "react-router";
 import { ToastProvider } from "./components/ui/Toaster";
 import { router } from "./router";
 import { ThemeProvider } from "./theme/ThemeProvider";
+import "@fontsource-variable/inter-tight";
+import "@fontsource-variable/geist-mono";
 import "./styles/index.css";
 
 const queryClient = new QueryClient({

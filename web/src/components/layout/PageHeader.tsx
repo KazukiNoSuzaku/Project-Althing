@@ -1,27 +1,39 @@
+import clsx from "clsx";
 import type { ReactNode } from "react";
 
-/** Sticky, translucent header at the top of each page. */
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** Sticky page header: opaque, 56px, one hairline under it. Never translucent. */
+export function PageHeader({ title, leading, trailing, children }: {
+  title: ReactNode;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <div className="sticky top-0 z-20 border-b border-border bg-bg/85 backdrop-blur-md">
-      <h1 className="px-4 py-3 text-xl font-extrabold tracking-tight">{title}</h1>
+    <div className="sticky top-0 z-20 border-b border-line bg-bg">
+      <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
+        {leading}
+        <h1 className="min-w-0 flex-1 truncate text-[19px] font-semibold tracking-[-0.025em]">{title}</h1>
+        {trailing}
+      </div>
       {children}
     </div>
   );
 }
 
-/** Underlined tab strip used under page headers (e.g. For You / Following). */
+/** Text tabs. The current one is ink with a 2px accent bar under its label. */
 export function HeaderTabs<T extends string>({
   tabs,
   active,
   onChange,
+  className,
 }: {
   tabs: readonly { id: T; label: string }[];
   active: T;
   onChange: (id: T) => void;
+  className?: string;
 }) {
   return (
-    <div role="tablist" className="flex">
+    <div role="tablist" className={clsx("flex gap-7 px-4 sm:px-6", className)}>
       {tabs.map((tab) => {
         const selected = tab.id === active;
         return (
@@ -31,12 +43,19 @@ export function HeaderTabs<T extends string>({
             role="tab"
             aria-selected={selected}
             onClick={() => onChange(tab.id)}
-            className="flex flex-1 justify-center transition-colors hover:bg-surface-hover"
+            className={clsx(
+              "relative h-11 text-[15px] transition-colors duration-150",
+              selected ? "font-semibold text-fg" : "font-medium text-muted hover:text-fg",
+            )}
           >
-            <span className={`relative py-3.5 ${selected ? "font-bold text-fg" : "text-muted"}`}>
-              {tab.label}
-              {selected && <span className="absolute inset-x-0 bottom-0 h-1 rounded-pill bg-accent" />}
-            </span>
+            {tab.label}
+            <span
+              aria-hidden
+              className={clsx(
+                "absolute inset-x-0 -bottom-px h-0.5 bg-accent transition-opacity duration-150",
+                selected ? "opacity-100" : "opacity-0",
+              )}
+            />
           </button>
         );
       })}

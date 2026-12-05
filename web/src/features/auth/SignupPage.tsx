@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, CircleX } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
@@ -50,13 +50,12 @@ export function SignupPage() {
   const complete = form.display_name.trim() && form.username.trim() && form.email.trim() && form.password;
 
   return (
-    <AuthLayout title="Join Althing" subtitle="It only takes a minute.">
+    <AuthLayout title="Create your account" subtitle="You can change your name and photo later. Your username is how people find you.">
       <form onSubmit={submit} noValidate>
         {generalError && (
-          <div role="alert" className="mb-5 flex gap-2 rounded-lg bg-danger/10 p-3 text-sm text-danger">
-            <CircleAlert className="size-5 shrink-0" />
+          <p role="alert" className="mb-6 border-l-2 border-danger py-1 pl-3 text-[15px] text-danger">
             {generalError}
-          </div>
+          </p>
         )}
         <TextField
           label="Name"
@@ -99,17 +98,16 @@ export function SignupPage() {
         <Button
           type="submit"
           size="lg"
-          variant="inverted"
-          className="mt-2 w-full"
+          className="mt-3 w-full"
           loading={signup.isPending}
           disabled={!complete || username.unavailable}
         >
           Create account
         </Button>
       </form>
-      <p className="mt-8 text-center text-muted">
+      <p className="mt-10 border-t border-line pt-6 text-[15px] text-muted">
         Already have an account?{" "}
-        <Link to="/login" className="font-semibold text-accent hover:underline">
+        <Link to="/login" className="link font-medium">
           Log in
         </Link>
       </p>
@@ -131,18 +129,18 @@ function useUsernameCheck(raw: string) {
   if (!value) return { unavailable: false };
   const settled = debounced === value && !query.isFetching && query.data;
   if (!settled) {
-    return { unavailable: false, icon: <Spinner className="size-5 text-muted" />, hint: "Checking…" };
+    return { unavailable: false, icon: <Spinner className="mr-3 size-4 text-muted" />, hint: "Checking…" };
   }
   if (query.data.available) {
     return {
       unavailable: false,
-      icon: <CircleCheck className="size-5 text-repost" aria-hidden />,
-      hint: `althing/@${value} is available`,
+      icon: <Check className="mr-3 size-[18px] text-repost" strokeWidth={2.2} aria-hidden />,
+      hint: `@${value} is available.`,
     };
   }
   return {
     unavailable: true,
-    icon: <CircleX className="size-5 text-danger" aria-hidden />,
+    icon: <X className="mr-3 size-[18px] text-danger" strokeWidth={2.2} aria-hidden />,
     error: query.data.message ?? "That username isn't available.",
   };
 }

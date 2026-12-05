@@ -129,17 +129,17 @@ export function ImageCropper({ src, aspect, round = false, title, applying, onCa
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-4 px-4 py-3">
-        <button type="button" onClick={onCancel} className="rounded-full p-2 hover:bg-surface-hover" aria-label="Back">
-          <ArrowLeft className="size-5" />
+      <div className="flex h-14 items-center gap-2 border-b border-line px-2 pr-4">
+        <button type="button" onClick={onCancel} className="icon-btn" aria-label="Back">
+          <ArrowLeft className="size-5" strokeWidth={1.8} />
         </button>
-        <h2 className="flex-1 text-xl font-bold">{title}</h2>
-        <Button variant="inverted" size="sm" onClick={apply} loading={applying} disabled={!natural}>
+        <h2 className="flex-1 text-[19px] font-semibold tracking-[-0.025em]">{title}</h2>
+        <Button size="sm" onClick={apply} loading={applying} disabled={!natural}>
           Apply
         </Button>
       </div>
 
-      <div className="flex flex-1 items-center justify-center bg-black/90 p-6">
+      <div className="flex flex-1 items-center justify-center bg-[#0f0f0e] p-6">
         <div
           ref={frameRef}
           role="application"
@@ -167,15 +167,20 @@ export function ImageCropper({ src, aspect, round = false, title, applying, onCa
           {/* Grid lines and mask to show what will be kept. */}
           <div
             aria-hidden
-            className={clsx("pointer-events-none absolute inset-0 border-2 border-white/90", round && "rounded-full")}
-            style={{ boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.45)" }}
+            className={clsx("pointer-events-none absolute inset-0 border border-white/80", round && "rounded-lg")}
+            style={{
+              backgroundImage:
+                "linear-gradient(rgb(255 255 255 / .22) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .22) 1px, transparent 1px)",
+              backgroundSize: "33.333% 33.333%",
+              backgroundPosition: "-1px -1px",
+            }}
           />
         </div>
       </div>
 
-      <div className="flex items-center gap-3 px-6 py-4">
-        <button type="button" onClick={() => changeZoom(zoom / 1.2)} aria-label="Zoom out" className="rounded-full p-1.5 hover:bg-surface-hover">
-          <ZoomOut className="size-5 text-muted" />
+      <div className="flex items-center gap-3 border-t border-line px-4 py-3">
+        <button type="button" onClick={() => changeZoom(zoom / 1.2)} aria-label="Zoom out" className="icon-btn text-muted">
+          <ZoomOut className="size-[18px]" strokeWidth={1.8} />
         </button>
         <input
           type="range"
@@ -187,8 +192,8 @@ export function ImageCropper({ src, aspect, round = false, title, applying, onCa
           aria-label="Zoom"
           className="flex-1 accent-[var(--accent)]"
         />
-        <button type="button" onClick={() => changeZoom(zoom * 1.2)} aria-label="Zoom in" className="rounded-full p-1.5 hover:bg-surface-hover">
-          <ZoomIn className="size-5 text-muted" />
+        <button type="button" onClick={() => changeZoom(zoom * 1.2)} aria-label="Zoom in" className="icon-btn text-muted">
+          <ZoomIn className="size-[18px]" strokeWidth={1.8} />
         </button>
       </div>
     </div>

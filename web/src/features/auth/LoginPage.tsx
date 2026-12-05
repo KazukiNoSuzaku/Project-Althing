@@ -1,4 +1,3 @@
-import { CircleAlert } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -25,14 +24,13 @@ export function LoginPage() {
   }
 
   return (
-    <AuthLayout title="Welcome back" subtitle="Log in to see what's happening.">
+    <AuthLayout title="Log in" subtitle="Use your username or email address.">
       <form onSubmit={submit} noValidate>
         {error && (
           // Re-keyed per attempt so the shake replays on every failed try.
-          <div key={attempt} role="alert" className="shake mb-5 flex gap-2 rounded-lg bg-danger/10 p-3 text-sm text-danger">
-            <CircleAlert className="size-5 shrink-0" />
+          <p key={attempt} role="alert" className="shake mb-6 border-l-2 border-danger py-1 pl-3 text-[15px] text-danger">
             {error}
-          </div>
+          </p>
         )}
         <TextField
           label="Username or email"
@@ -53,18 +51,17 @@ export function LoginPage() {
         <Button
           type="submit"
           size="lg"
-          variant="inverted"
-          className="mt-2 w-full"
+          className="mt-3 w-full"
           loading={login.isPending}
           disabled={!form.login.trim() || !form.password}
         >
           Log in
         </Button>
       </form>
-      <p className="mt-8 text-center text-muted">
-        New to Althing?{" "}
-        <Link to="/signup" className="font-semibold text-accent hover:underline">
-          Create an account
+      <p className="mt-10 border-t border-line pt-6 text-[15px] text-muted">
+        No account yet?{" "}
+        <Link to="/signup" className="link font-medium">
+          Create one
         </Link>
       </p>
     </AuthLayout>

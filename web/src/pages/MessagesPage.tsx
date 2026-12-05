@@ -1,6 +1,5 @@
-import { Mail } from "lucide-react";
-
 import { PageHeader } from "../components/layout/PageHeader";
+import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 
 export function MessagesPage() {
@@ -8,14 +7,9 @@ export function MessagesPage() {
     <>
       <PageHeader title="Messages" />
       <EmptyState
-        icon={Mail}
-        title="Welcome to your inbox"
-        description="Private conversations with typing indicators and read receipts will live here."
-        action={
-          <button type="button" className="rounded-pill bg-accent px-6 py-3 font-bold text-accent-fg transition hover:bg-accent-hover active:scale-95">
-            Write a message
-          </button>
-        }
+        title="No messages yet"
+        description="Private conversations, one-to-one or in groups. Only the people in a conversation can read it."
+        action={<Button>New message</Button>}
       />
     </>
   );

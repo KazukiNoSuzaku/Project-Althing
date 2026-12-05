@@ -1,18 +1,16 @@
 import clsx from "clsx";
 
-/** The Althing mark: a stylized "A". */
-export function Logo({ className }: { className?: string }) {
+/** The mark: a square of International Orange. */
+export function Mark({ className }: { className?: string }) {
+  return <span aria-hidden className={clsx("inline-block shrink-0 bg-accent", className ?? "size-3.5")} />;
+}
+
+/** Mark plus the name, set in the display face. */
+export function Wordmark({ className, compact = false }: { className?: string; compact?: boolean }) {
   return (
-    <svg viewBox="0 0 32 32" aria-hidden className={clsx("text-accent", className)}>
-      <rect width="32" height="32" rx="8" fill="currentColor" />
-      <path
-        d="M9 23 16 8l7 15M11.5 18h9"
-        fill="none"
-        stroke="var(--accent-fg)"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <span className={clsx("inline-flex items-center gap-2.5", className)}>
+      <Mark />
+      {!compact && <span className="text-[19px] leading-none font-semibold tracking-[-0.03em]">Althing</span>}
+    </span>
   );
 }

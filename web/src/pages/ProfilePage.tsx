@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CalendarDays, Link2, MapPin, UserX } from "lucide-react";
+import { ArrowLeft, CalendarDays, Link2, MapPin } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
@@ -41,7 +41,7 @@ export function ProfilePage() {
       <>
         <ProfileTopBar title="Profile" />
         <div className="aspect-[3/1] bg-surface" />
-        <EmptyState icon={UserX} title="This account doesn't exist" description={`Try searching for another. @${username}`} />
+        <EmptyState title="This account doesn't exist" description={`No one is using @${username}. Check the spelling and try again.`} />
       </>
     );
   }
@@ -66,13 +66,12 @@ export function ProfilePage() {
         <ProfileHeaderSkeleton />
       )}
 
-      <div className="border-b border-border">
+      <div className="border-b border-line">
         <HeaderTabs tabs={TABS} active={tab} onChange={setTab} />
       </div>
       <EmptyState
-        icon={CalendarDays}
         title={isMe ? "You haven't posted yet" : `@${profile?.username ?? username} hasn't posted yet`}
-        description="When posts are published, they'll show up here."
+        description={isMe ? "Your posts and replies will be listed here." : "Their posts and replies will be listed here."}
       />
 
       {editing && <EditProfileDialog me={me} onClose={() => setEditing(false)} />}
@@ -83,16 +82,16 @@ export function ProfilePage() {
 function ProfileTopBar({ title }: { title: string }) {
   const navigate = useNavigate();
   return (
-    <div className="sticky top-0 z-20 flex items-center gap-6 bg-bg/85 px-2 py-1.5 backdrop-blur-md">
+    <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-bg px-2 sm:px-3">
       <button
         type="button"
         onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/"))}
-        className="rounded-full p-2 hover:bg-surface-hover"
+        className="icon-btn"
         aria-label="Back"
       >
-        <ArrowLeft className="size-5" />
+        <ArrowLeft className="size-5" strokeWidth={1.8} />
       </button>
-      <h1 className="truncate text-xl font-extrabold tracking-tight">{title}</h1>
+      <h1 className="truncate text-[19px] font-semibold tracking-[-0.025em]">{title}</h1>
     </div>
   );
 }
@@ -106,33 +105,36 @@ function ProfileHeader({ profile, action }: { profile: PublicProfile; action: Re
       <div className="aspect-[3/1] bg-surface">
         {profile.banner_url && <img src={profile.banner_url} alt="" className="size-full object-cover" />}
       </div>
-      <div className="px-4">
-        <div className="flex items-start justify-between">
-          <Avatar user={profile} className="-mt-[12%] aspect-square w-[25%] max-w-36 min-w-20 border-4 border-bg text-7xl" />
-          <div className="pt-3">{action}</div>
+      <div className="px-4 sm:px-6">
+        <div className="flex items-end justify-between gap-4">
+          <Avatar
+            user={profile}
+            className="-mt-[11%] aspect-square w-[23%] max-w-[132px] min-w-[84px] rounded-lg border-4 border-bg text-7xl"
+          />
+          <div className="pb-1">{action}</div>
         </div>
-        <div className="mt-2">
-          <h2 className="text-xl leading-tight font-extrabold break-words">{profile.display_name}</h2>
-          <p className="text-muted">@{profile.username}</p>
+        <div className="mt-4">
+          <h2 className="text-[30px] leading-[1.05] font-semibold tracking-[-0.035em] break-words">{profile.display_name}</h2>
+          <p className="mt-1 text-[15px] text-muted">@{profile.username}</p>
         </div>
-        {profile.bio && <p className="mt-3 whitespace-pre-line break-words">{profile.bio}</p>}
-        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 pb-4 text-muted">
+        {profile.bio && <p className="mt-4 max-w-[58ch] whitespace-pre-line break-words">{profile.bio}</p>}
+        <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 pb-5 text-[14px] text-muted">
           {profile.location && (
-            <li className="flex items-center gap-1">
-              <MapPin className="size-4" />
+            <li className="flex items-center gap-1.5">
+              <MapPin className="size-[15px]" strokeWidth={1.7} />
               {profile.location}
             </li>
           )}
           {profile.website && (
-            <li className="flex items-center gap-1">
-              <Link2 className="size-4" />
-              <a href={profile.website} target="_blank" rel="noopener noreferrer ugc" className="text-accent hover:underline">
+            <li className="flex items-center gap-1.5">
+              <Link2 className="size-[15px]" strokeWidth={1.7} />
+              <a href={profile.website} target="_blank" rel="noopener noreferrer ugc" className="link">
                 {websiteLabel}
               </a>
             </li>
           )}
-          <li className="flex items-center gap-1">
-            <CalendarDays className="size-4" />
+          <li className="flex items-center gap-1.5">
+            <CalendarDays className="size-[15px]" strokeWidth={1.7} />
             Joined {joinedFormat.format(profile.joined_at)}
           </li>
         </ul>
@@ -145,8 +147,8 @@ function ProfileHeaderSkeleton() {
   return (
     <section aria-label="Loading profile">
       <div className="aspect-[3/1] bg-surface" />
-      <div className="px-4 pb-4">
-        <div className="-mt-[12%] aspect-square w-[25%] max-w-36 min-w-20 rounded-full border-4 border-bg bg-skeleton" />
+      <div className="px-4 pb-5 sm:px-6">
+        <div className="-mt-[11%] aspect-square w-[23%] max-w-[132px] min-w-[84px] rounded-lg border-4 border-bg bg-skeleton" />
         <div className="mt-3 space-y-2">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="h-3.5 w-24" />

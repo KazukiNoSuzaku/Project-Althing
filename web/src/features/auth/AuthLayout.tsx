@@ -1,32 +1,56 @@
 import type { ReactNode } from "react";
 
-import { Logo } from "../../components/ui/Logo";
+import { Mark, Wordmark } from "../../components/ui/Logo";
 
-/** Split layout for login and sign-up: brand panel on wide screens, form on the right. */
+/**
+ * Log-in and sign-up: an ink panel set on a visible 12-column grid on wide
+ * screens, the form on paper beside it.
+ */
 export function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
-      <aside className="relative hidden overflow-hidden bg-accent lg:flex lg:flex-col lg:justify-between lg:p-12">
-        <div aria-hidden className="absolute -top-24 -right-24 size-96 rounded-full bg-accent-fg/10" />
-        <div aria-hidden className="absolute -bottom-32 -left-16 size-[28rem] rounded-full bg-accent-fg/10" />
-        <div className="relative flex items-center gap-3 text-accent-fg">
-          <span className="grid size-10 place-items-center rounded-xl bg-accent-fg text-xl font-black text-accent">A</span>
-          <span className="text-2xl font-extrabold tracking-tight">Althing</span>
-        </div>
-        <div className="relative max-w-md text-accent-fg">
-          <p className="text-5xl leading-tight font-extrabold tracking-tight">Every voice gets a seat.</p>
-          <p className="mt-4 text-lg opacity-85">
-            Share what's on your mind, follow the people you care about, and join the conversation as it happens.
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <aside
+        className="relative hidden flex-col justify-between overflow-hidden bg-[#141413] p-12 text-[#edece8] lg:flex"
+        style={{
+          backgroundImage:
+            "repeating-linear-gradient(90deg, rgb(237 236 232 / 0.06) 0 1px, transparent 1px calc(100% / 12))",
+        }}
+      >
+        <span className="inline-flex items-center gap-2.5">
+          <Mark />
+          <span className="text-[19px] leading-none font-semibold tracking-[-0.03em]">Althing</span>
+        </span>
+
+        <div>
+          <p className="max-w-[13ch] text-[clamp(48px,5.4vw,84px)] leading-[0.95] font-semibold tracking-[-0.045em]">
+            Say it in public.
+          </p>
+          <p className="mt-8 max-w-[38ch] text-[17px] leading-relaxed text-[#a8a69f]">
+            Post, reply and follow people. Everything you write is on the record, under your own name.
           </p>
         </div>
-        <p className="relative text-sm text-accent-fg/70">A capstone project built with Rust.</p>
+
+        <dl className="grid grid-cols-3 gap-6 border-t border-[rgb(237_236_232/0.14)] pt-5 font-mono text-[12px] text-[#a8a69f]">
+          <div>
+            <dt className="text-[#6a6863]">Server</dt>
+            <dd className="mt-1">Rust, Axum</dd>
+          </div>
+          <div>
+            <dt className="text-[#6a6863]">Storage</dt>
+            <dd className="mt-1">SQLite</dd>
+          </div>
+          <div>
+            <dt className="text-[#6a6863]">In the browser</dt>
+            <dd className="mt-1">WebAssembly</dd>
+          </div>
+        </dl>
       </aside>
 
-      <main className="flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-sm">
-          <Logo className="mb-8 size-10 lg:hidden" />
-          <h1 className="text-3xl font-extrabold tracking-tight">{title}</h1>
-          <p className="mt-2 mb-8 text-muted">{subtitle}</p>
+      <main className="flex flex-col px-6 py-8 sm:px-12">
+        <Wordmark className="lg:hidden" />
+        <div className="my-auto w-full max-w-[400px] py-12 lg:mx-auto">
+          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.035em]">{title}</h1>
+          <p className="mt-3 mb-10 text-muted">{subtitle}</p>
           {children}
         </div>
       </main>

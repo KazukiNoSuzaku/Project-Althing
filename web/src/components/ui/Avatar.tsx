@@ -1,12 +1,15 @@
 import clsx from "clsx";
 
-/** Fallback colors for users without a photo, picked deterministically from the username. */
-const FALLBACK_COLORS = ["#0d9488", "#7c3aed", "#db2777", "#ea580c", "#2563eb", "#16a34a", "#ca8a04", "#0891b2"];
+/**
+ * Square avatars with a slight radius. Users without a photo get their
+ * initials on a muted tone picked from their username (no rainbow).
+ */
+const FALLBACK_TONES = ["#2b2a27", "#4a4741", "#6b4f3a", "#3d4a44", "#44403c", "#5a4636"];
 
-function colorFor(username: string): string {
+function toneFor(username: string): string {
   let hash = 0;
   for (const char of username.toLowerCase()) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return FALLBACK_COLORS[hash % FALLBACK_COLORS.length] ?? FALLBACK_COLORS[0]!;
+  return FALLBACK_TONES[hash % FALLBACK_TONES.length] ?? FALLBACK_TONES[0]!;
 }
 
 function initials(name: string): string {
@@ -27,15 +30,15 @@ export function Avatar({ user, src, className }: AvatarProps) {
   return (
     <span
       className={clsx(
-        "relative inline-grid shrink-0 place-items-center overflow-hidden rounded-full font-bold text-white select-none",
+        "relative inline-grid shrink-0 place-items-center overflow-hidden rounded-md font-semibold text-[#f7f6f3] select-none",
         className,
       )}
-      style={url ? undefined : { backgroundColor: colorFor(user.username) }}
+      style={url ? undefined : { backgroundColor: toneFor(user.username) }}
     >
       {url ? (
         <img src={url} alt="" className="size-full object-cover" draggable={false} />
       ) : (
-        <span aria-hidden className="text-[0.4em] leading-none">
+        <span aria-hidden className="text-[0.38em] leading-none tracking-[-0.02em]">
           {initials(user.display_name) || "?"}
         </span>
       )}

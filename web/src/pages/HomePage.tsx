@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { HeaderTabs, PageHeader } from "../components/layout/PageHeader";
-import { FeedSkeleton } from "../components/ui/Skeleton";
 import { api } from "../api/client";
+import { HeaderTabs, PageHeader } from "../components/layout/PageHeader";
+import { EmptyState } from "../components/ui/EmptyState";
 
 const FEED_TABS = [
-  { id: "for-you", label: "For You" },
+  { id: "for-you", label: "For you" },
   { id: "following", label: "Following" },
 ] as const;
 type FeedTab = (typeof FEED_TABS)[number]["id"];
@@ -25,30 +25,29 @@ export function HomePage() {
 
   return (
     <>
-      <PageHeader title="Home">
+      <PageHeader title="Home" trailing={import.meta.env.DEV ? <ServerStatus /> : undefined}>
         <HeaderTabs tabs={FEED_TABS} active={tab} onChange={changeTab} />
       </PageHeader>
-      {import.meta.env.DEV && <ServerStatus />}
-      {/* Real posts arrive in Phase 3; the skeleton shows the final layout. */}
-      <FeedSkeleton count={6} />
+      <EmptyState
+        title={tab === "following" ? "No posts from people you follow" : "Nothing in your feed yet"}
+        description={
+          tab === "following"
+            ? "Follow people and their posts appear here, newest first."
+            : "Posts picked for you appear here once people start posting."
+        }
+      />
     </>
   );
 }
 
-/** Shows whether the frontend can reach the Rust server. */
+/** Development aid: whether the frontend can reach the Rust server. */
 function ServerStatus() {
   const health = useQuery({ queryKey: ["health"], queryFn: api.health, refetchInterval: 15_000 });
-
-  const [dot, text] = health.isPending
-    ? ["bg-muted animate-shimmer", "Connecting to the server…"]
-    : health.isError
-      ? ["bg-danger", health.error.message]
-      : ["bg-repost", `Connected to Althing server v${health.data.version}`];
-
+  const state = health.isPending ? "connecting" : health.isError ? "offline" : `v${health.data.version}`;
   return (
-    <div role="status" className="flex items-center gap-2 border-b border-border px-4 py-2 text-sm text-muted">
-      <span className={`size-2 rounded-full ${dot}`} />
-      {text}
-    </div>
+    <span role="status" className="flex items-center gap-2 font-mono text-[12px] text-muted" title="API server status">
+      <span className={`size-1.5 ${health.isError ? "bg-danger" : health.isPending ? "bg-faint" : "bg-repost"}`} />
+      api {state}
+    </span>
   );
 }

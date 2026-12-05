@@ -1,15 +1,14 @@
 import clsx from "clsx";
-import { LogOut, Monitor, Moon, Sun } from "lucide-react";
 
 import { PageHeader } from "../components/layout/PageHeader";
 import { Button } from "../components/ui/Button";
 import { useLogout, useMe } from "../features/auth/session";
 import { useTheme, type ThemePreference } from "../theme/ThemeProvider";
 
-const THEME_OPTIONS: { id: ThemePreference; label: string; icon: typeof Sun }[] = [
-  { id: "light", label: "Light", icon: Sun },
-  { id: "dark", label: "Dark", icon: Moon },
-  { id: "system", label: "System", icon: Monitor },
+const THEME_OPTIONS: { id: ThemePreference; label: string }[] = [
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+  { id: "system", label: "Match device" },
 ];
 
 export function SettingsPage() {
@@ -20,12 +19,10 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
-      <section className="px-4 py-5">
-        <h2 className="text-lg font-extrabold">Display</h2>
-        <p className="mt-1 text-sm text-muted">Choose how Althing looks to you. “System” follows your device setting.</p>
 
-        <div role="radiogroup" aria-label="Theme" className="mt-4 grid grid-cols-3 gap-3">
-          {THEME_OPTIONS.map(({ id, label, icon: Icon }) => {
+      <Section title="Appearance" description="Match device follows your system's light or dark setting.">
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 rounded-sm border border-line-strong p-0.5">
+          {THEME_OPTIONS.map(({ id, label }) => {
             const selected = preference === id;
             return (
               <button
@@ -35,35 +32,45 @@ export function SettingsPage() {
                 aria-checked={selected}
                 onClick={() => setPreference(id)}
                 className={clsx(
-                  "flex flex-col items-center gap-2 rounded-card border-2 p-4 transition active:scale-[0.97]",
-                  selected ? "border-accent bg-accent-soft" : "border-border hover:bg-surface-hover",
+                  "h-10 rounded-[2px] text-[15px] transition-colors duration-150",
+                  selected ? "bg-fg font-semibold text-bg" : "font-medium text-muted hover:bg-surface hover:text-fg",
                 )}
               >
-                <Icon className="size-6" />
-                <span className="font-semibold">{label}</span>
+                {label}
               </button>
             );
           })}
         </div>
-      </section>
+      </Section>
 
-      <section className="border-t border-border px-4 py-5">
-        <h2 className="text-lg font-extrabold">Account</h2>
-        <dl className="mt-3 space-y-3">
-          <div>
-            <dt className="text-sm text-muted">Username</dt>
-            <dd className="font-medium">@{me.profile.username}</dd>
-          </div>
-          <div>
-            <dt className="text-sm text-muted">Email</dt>
-            <dd className="font-medium">{me.email}</dd>
-          </div>
+      <Section title="Account">
+        <dl className="border-t border-line">
+          <Row label="Username" value={`@${me.profile.username}`} />
+          <Row label="Email" value={me.email} />
         </dl>
-        <Button variant="secondary" className="mt-5" onClick={() => logout.mutate()} loading={logout.isPending}>
-          <LogOut className="size-4" />
+        <Button variant="secondary" className="mt-6" onClick={() => logout.mutate()} loading={logout.isPending}>
           Log out
         </Button>
-      </section>
+      </Section>
     </>
+  );
+}
+
+function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <section className="border-b border-line px-4 py-8 sm:px-6">
+      <h2 className="text-[19px] font-semibold tracking-[-0.025em]">{title}</h2>
+      {description && <p className="mt-1.5 text-[15px] text-muted">{description}</p>}
+      <div className="mt-5">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-6 border-b border-line py-3.5">
+      <dt className="text-[15px] text-muted">{label}</dt>
+      <dd className="truncate text-[15px] font-medium">{value}</dd>
+    </div>
   );
 }

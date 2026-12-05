@@ -1,6 +1,6 @@
-import clsx from "clsx";
-import { CircleAlert, CircleCheck } from "lucide-react";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+
+import { Mark } from "./Logo";
 
 type Tone = "success" | "error" | "info";
 
@@ -16,7 +16,7 @@ const ToastContext = createContext<ShowToast | null>(null);
 
 const DURATION_MS = 4000;
 
-/** Short, non-blocking messages at the bottom of the screen. */
+/** Short, non-blocking messages, bottom-left on desktop, above the tab bar on phones. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
@@ -27,23 +27,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     window.setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), DURATION_MS);
   }, []);
 
-  const value = useMemo(() => show, [show]);
-
   return (
-    <ToastContext.Provider value={value}>
+    <ToastContext.Provider value={show}>
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4 sm:bottom-6"
+        className="pointer-events-none fixed inset-x-4 bottom-20 z-50 flex flex-col items-start gap-2 sm:inset-x-auto sm:bottom-6 sm:left-6"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
             role={toast.tone === "error" ? "alert" : "status"}
-            className="toast-enter flex items-center gap-2 rounded-lg bg-fg px-4 py-3 font-medium text-bg shadow-lg"
+            className="enter flex max-w-sm items-center gap-3 rounded-md bg-fg py-3 pr-5 pl-4 text-[15px] font-medium text-bg"
           >
-            {toast.tone === "success" && <CircleCheck className="size-5 text-repost" />}
-            {toast.tone === "error" && <CircleAlert className={clsx("size-5 text-like")} />}
+            {toast.tone === "error" ? (
+              <span aria-hidden className="size-2 shrink-0 bg-danger" />
+            ) : (
+              <Mark className="size-2" />
+            )}
             {toast.message}
           </div>
         ))}

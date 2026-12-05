@@ -1,34 +1,34 @@
 import clsx from "clsx";
-import { Feather, LogOut, MoreHorizontal, User } from "lucide-react";
+import { LogOut, MoreHorizontal, PenLine, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 
 import { useLogout, useMe } from "../../features/auth/session";
 import { Avatar } from "../ui/Avatar";
-import { Logo } from "../ui/Logo";
+import { Mark, Wordmark } from "../ui/Logo";
 import { NAV_ITEMS, SETTINGS_ITEM, type NavItem } from "./navigation";
 import { RightRail } from "./RightRail";
 
 /**
- * Responsive three-column shell.
+ * Three columns on one grid, divided by hairlines:
  *
- *  < 640px   : content + bottom tab bar + floating compose button
- *  ≥ 640px   : icon-only side nav + content
- *  ≥ 1280px  : labelled side nav + content + right rail (trends, suggestions)
+ *  < 640px   : content, bottom tab bar, square compose button
+ *  ≥ 640px   : 72px icon rail + content
+ *  ≥ 1280px  : 248px labelled nav + 640px content + 336px rail
  */
 export function AppShell() {
   return (
-    <div className="mx-auto flex min-h-dvh max-w-7xl justify-center">
+    <div className="mx-auto flex min-h-dvh max-w-[1224px] justify-center">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-pill focus:bg-accent focus:px-4 focus:py-2 focus:text-accent-fg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-sm focus:bg-fg focus:px-4 focus:py-2.5 focus:text-bg"
       >
         Skip to content
       </a>
 
       <SideNav />
 
-      <main id="main" className="min-h-dvh w-full max-w-[600px] border-border pb-20 sm:border-x sm:pb-0">
+      <main id="main" className="min-h-dvh w-full max-w-[640px] border-line pb-24 sm:border-x sm:pb-0">
         <Outlet />
       </main>
 
@@ -47,29 +47,40 @@ function useNavItems(): NavItem[] {
 function SideNav() {
   const items = useNavItems();
   return (
-    <header className="sticky top-0 hidden h-dvh shrink-0 flex-col items-end px-2 py-3 sm:flex xl:w-64 xl:items-stretch">
-      <NavLink to="/" className="mb-2 flex items-center gap-3 rounded-pill p-3 hover:bg-surface-hover" aria-label="Althing home">
-        <Logo className="size-8" />
-        <span className="hidden text-xl font-extrabold tracking-tight xl:inline">Althing</span>
+    <header className="sticky top-0 hidden h-dvh w-[72px] shrink-0 flex-col py-4 sm:flex xl:w-[248px] xl:px-4">
+      <NavLink to="/" aria-label="Althing, home" className="mb-6 flex h-10 items-center justify-center xl:justify-start xl:px-3">
+        <span className="hidden xl:block">
+          <Wordmark />
+        </span>
+        <Mark className="size-4 xl:hidden" />
       </NavLink>
 
-      <nav aria-label="Primary" className="flex flex-col gap-1">
+      <nav aria-label="Primary" className="flex flex-col">
         {items.map(({ to, label, icon: Icon }) => (
           <NavLink
             key={label}
             to={to}
             end={to === "/"}
+            title={label}
             className={({ isActive }) =>
               clsx(
-                "group flex items-center gap-4 rounded-pill p-3 text-lg transition-colors hover:bg-surface-hover xl:pr-6",
-                isActive ? "font-bold" : "text-fg/90",
+                "group relative mx-2 flex h-11 items-center justify-center gap-3.5 rounded-sm transition-colors duration-150 xl:mx-0 xl:justify-start xl:px-3",
+                "hover:bg-surface",
+                isActive ? "font-semibold text-fg" : "font-medium text-muted hover:text-fg",
               )
             }
           >
             {({ isActive }) => (
               <>
-                <Icon className="size-6 transition-transform group-active:scale-90" strokeWidth={isActive ? 2.6 : 2} />
-                <span className="hidden xl:inline">{label}</span>
+                <span
+                  aria-hidden
+                  className={clsx(
+                    "absolute top-2.5 bottom-2.5 -left-2 w-0.5 bg-accent transition-opacity duration-150 xl:-left-4",
+                    isActive ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <Icon className="size-[21px]" strokeWidth={isActive ? 2.1 : 1.7} />
+                <span className="hidden text-[16px] tracking-[-0.01em] xl:inline">{label}</span>
               </>
             )}
           </NavLink>
@@ -78,11 +89,11 @@ function SideNav() {
 
       <button
         type="button"
-        className="mt-4 grid size-12 place-items-center rounded-pill bg-accent font-bold text-accent-fg shadow-sm transition hover:bg-accent-hover active:scale-95 xl:h-12 xl:w-full"
         aria-label="New post"
+        className="btn btn-primary mx-auto mt-6 w-11 px-0 xl:mx-0 xl:w-full"
       >
-        <Feather className="size-5 xl:hidden" />
-        <span className="hidden xl:inline">Post</span>
+        <PenLine className="size-[18px] xl:hidden" strokeWidth={1.9} />
+        <span className="hidden xl:inline">New post</span>
       </button>
 
       <AccountMenu />
@@ -90,14 +101,13 @@ function SideNav() {
   );
 }
 
-/** Avatar button at the bottom of the side nav, with a menu to log out. */
+/** The account row at the foot of the nav, with a menu to log out. */
 function AccountMenu() {
   const me = useMe();
   const logout = useLogout();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  // Close on outside click or Escape.
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
@@ -113,16 +123,19 @@ function AccountMenu() {
   }, [open]);
 
   return (
-    <div ref={ref} className="relative mt-auto">
+    <div ref={ref} className="relative mt-auto px-2 xl:px-0">
       {open && (
-        <div role="menu" className="absolute bottom-full left-0 mb-2 w-64 overflow-hidden rounded-card border border-border bg-elevated py-2 shadow-xl">
+        <div
+          role="menu"
+          className="enter absolute bottom-full left-2 mb-2 w-60 rounded-lg border border-line bg-elevated p-1 xl:left-0"
+        >
           <button
             type="button"
             role="menuitem"
             onClick={() => logout.mutate()}
-            className="flex w-full items-center gap-3 px-4 py-3 text-left font-bold hover:bg-surface-hover"
+            className="flex h-11 w-full items-center gap-3 rounded-sm px-3 text-left text-[15px] font-medium hover:bg-surface"
           >
-            <LogOut className="size-5" />
+            <LogOut className="size-[18px]" strokeWidth={1.8} />
             Log out @{me.profile.username}
           </button>
         </div>
@@ -133,14 +146,14 @@ function AccountMenu() {
         aria-expanded={open}
         aria-label="Account menu"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-3 rounded-pill p-2 text-left transition-colors hover:bg-surface-hover"
+        className="flex w-full items-center justify-center gap-3 rounded-sm p-1.5 text-left transition-colors duration-150 hover:bg-surface xl:justify-start xl:px-2"
       >
-        <Avatar user={me.profile} className="size-10 text-xl" />
+        <Avatar user={me.profile} className="size-9 text-base" />
         <span className="hidden min-w-0 flex-1 xl:block">
-          <span className="block truncate font-bold">{me.profile.display_name}</span>
-          <span className="block truncate text-sm text-muted">@{me.profile.username}</span>
+          <span className="block truncate text-[15px] leading-tight font-semibold">{me.profile.display_name}</span>
+          <span className="block truncate text-[13px] text-muted">@{me.profile.username}</span>
         </span>
-        <MoreHorizontal className="hidden size-5 xl:block" />
+        <MoreHorizontal className="hidden size-[18px] text-muted xl:block" />
       </button>
     </div>
   );
@@ -151,7 +164,7 @@ function BottomTabBar() {
   return (
     <nav
       aria-label="Primary"
-      className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-border bg-bg/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] sm:hidden"
     >
       {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
         <NavLink
@@ -159,14 +172,22 @@ function BottomTabBar() {
           to={to}
           end={to === "/"}
           aria-label={label}
-          className={({ isActive }) => clsx("grid flex-1 place-items-center py-3", isActive ? "text-fg" : "text-muted")}
+          className={({ isActive }) => clsx("relative grid h-14 flex-1 place-items-center", isActive ? "text-fg" : "text-muted")}
         >
-          {({ isActive }) => <Icon className="size-6 transition-transform active:scale-90" strokeWidth={isActive ? 2.6 : 2} />}
+          {({ isActive }) => (
+            <>
+              {isActive && <span aria-hidden className="absolute inset-x-5 top-0 h-0.5 bg-accent" />}
+              <Icon className="size-[22px]" strokeWidth={isActive ? 2.1 : 1.7} />
+            </>
+          )}
         </NavLink>
       ))}
-      <NavLink to={`/${me.profile.username}`} aria-label="Profile" className="grid flex-1 place-items-center py-3">
+      <NavLink to={`/${me.profile.username}`} aria-label="Profile" className="relative grid h-14 flex-1 place-items-center">
         {({ isActive }) => (
-          <Avatar user={me.profile} className={clsx("size-7 text-sm", isActive && "ring-2 ring-fg ring-offset-2 ring-offset-bg")} />
+          <>
+            {isActive && <span aria-hidden className="absolute inset-x-5 top-0 h-0.5 bg-accent" />}
+            <Avatar user={me.profile} className="size-7 text-xs" />
+          </>
         )}
       </NavLink>
     </nav>
@@ -178,9 +199,9 @@ function MobileComposeButton() {
     <button
       type="button"
       aria-label="New post"
-      className="fixed right-4 bottom-20 z-30 grid size-14 place-items-center rounded-pill bg-accent text-accent-fg shadow-lg transition active:scale-95 sm:hidden"
+      className="btn btn-primary fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 size-14 px-0 sm:hidden"
     >
-      <Feather className="size-6" />
+      <PenLine className="size-5" strokeWidth={1.9} />
     </button>
   );
 }

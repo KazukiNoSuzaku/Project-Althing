@@ -1,43 +1,32 @@
 import { Search } from "lucide-react";
 
-import { Skeleton } from "../ui/Skeleton";
-
-/** Wide-screen sidebar: search, trends and suggested accounts (real data arrives in Phase 6). */
+/** Wide-screen column: search, then trends. Real data arrives with search (Phase 6). */
 export function RightRail() {
   return (
-    <aside aria-label="Discover" className="sticky top-0 hidden h-dvh w-80 shrink-0 flex-col gap-4 px-6 py-3 xl:flex">
-      <label className="flex items-center gap-3 rounded-pill bg-surface px-4 py-2.5 text-muted focus-within:bg-bg focus-within:ring-2 focus-within:ring-accent">
-        <Search className="size-4" />
-        <input type="search" placeholder="Search Althing" className="w-full bg-transparent text-fg outline-none placeholder:text-muted" />
-      </label>
+    <aside aria-label="Discover" className="sticky top-0 hidden h-dvh w-[336px] shrink-0 flex-col px-6 pt-2 xl:flex">
+      <div className="flex h-14 items-center">
+        <label className="relative block w-full">
+          <span className="sr-only">Search Althing</span>
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" strokeWidth={1.8} />
+          <input
+            type="search"
+            placeholder="Search"
+            className="h-10 w-full rounded-sm border border-line bg-transparent pr-3 pl-9 text-[15px] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-muted focus:border-accent focus:shadow-[0_0_0_3px_var(--accent-soft)] focus-visible:outline-none"
+          />
+        </label>
+      </div>
 
-      <section className="rounded-card border border-border p-4">
-        <h2 className="mb-3 text-lg font-extrabold">Trending</h2>
-        <ul className="space-y-4">
-          {Array.from({ length: 4 }, (_, i) => (
-            <li key={i} className="space-y-1.5">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="h-4 w-36" />
-            </li>
-          ))}
-        </ul>
+      <section className="mt-4 border-t border-line pt-5">
+        <h2 className="label text-muted">Trending</h2>
+        <p className="mt-3 text-[15px] leading-relaxed text-muted">
+          Topics people are posting about will be listed here.
+        </p>
       </section>
 
-      <section className="rounded-card border border-border p-4">
-        <h2 className="mb-3 text-lg font-extrabold">Who to follow</h2>
-        <ul className="space-y-4">
-          {Array.from({ length: 3 }, (_, i) => (
-            <li key={i} className="flex items-center gap-3">
-              <Skeleton className="size-10 rounded-full" />
-              <div className="flex-1 space-y-1.5">
-                <Skeleton className="h-3.5 w-24" />
-                <Skeleton className="h-3 w-16" />
-              </div>
-              <Skeleton className="h-8 w-20 rounded-pill" />
-            </li>
-          ))}
-        </ul>
-      </section>
+      <footer className="mt-auto flex flex-wrap gap-x-4 gap-y-1 border-t border-line py-5 text-[13px] text-faint">
+        <span>Althing</span>
+        <span>Built with Rust and WebAssembly</span>
+      </footer>
     </aside>
   );
 }

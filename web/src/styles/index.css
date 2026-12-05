@@ -1,48 +1,57 @@
 @import "tailwindcss";
 
-/* ---------------------------------------------------------------------------
-   Design tokens. Components use the semantic names (bg, surface, fg, muted,
-   border, accent…) via Tailwind utilities like `bg-surface` or `text-muted`.
-   Switching theme only swaps the variables below.
-   ------------------------------------------------------------------------ */
+/* ===========================================================================
+   Althing design system: "Swiss precision".
+
+   - The interface is 90–95% neutral: warm paper and ink. Never pure black.
+   - One accent, International Orange, used for small marks only (current
+     page, active tab, focus ring, a liked post, unread counts).
+   - Hairlines (1px of ink at 12%) separate things; boxes are rare.
+   - Square corners: 3px controls, 6px panels.
+   - Motion is short and never overshoots (150ms in, 120ms out, 90ms press).
+   ======================================================================== */
 
 :root {
-  --bg: #ffffff;
-  --surface: #f6f7f9;
-  --surface-hover: #eef0f3;
-  --elevated: #ffffff;
-  --fg: #0b0f14;
-  --muted: #5b6573;
-  --border: #e3e6ea;
-  --accent: #0d9488;
-  --accent-hover: #0f766e;
-  --accent-fg: #ffffff;
-  --accent-soft: #ccfbf1;
-  --like: #e11d48;
-  --repost: #16a34a;
-  --danger: #dc2626;
-  --skeleton: #e9ecef;
-  --overlay: rgb(11 15 20 / 0.45);
+  --bg: #f7f6f3;
+  --surface: #efeeea;
+  --surface-hover: #e9e7e2;
+  --elevated: #fdfdfb;
+  --fg: #141413;
+  --muted: #67655f;
+  --faint: #9a978f;
+  --line: rgb(20 20 19 / 0.12);
+  --line-strong: rgb(20 20 19 / 0.24);
+  --accent: #ee4b00;
+  --accent-ink: #c43c00; /* accent as text on paper: 5.9:1 */
+  --accent-fg: #141413; /* text on the accent: 4.9:1 */
+  --accent-soft: rgb(238 75 0 / 0.1);
+  --like: #ee4b00;
+  --repost: #1f8a4c;
+  --danger: #d92d20;
+  --skeleton: #e8e6e1;
+  --overlay: rgb(20 20 19 / 0.5);
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --bg: #0b0f14;
-  --surface: #121821;
-  --surface-hover: #18202b;
-  --elevated: #151c26;
-  --fg: #e7ebf0;
-  --muted: #8b97a7;
-  --border: #222b37;
-  --accent: #2dd4bf;
-  --accent-hover: #5eead4;
-  --accent-fg: #042f2e;
-  --accent-soft: #123a37;
-  --like: #fb7185;
-  --repost: #4ade80;
-  --danger: #f87171;
-  --skeleton: #1b2430;
-  --overlay: rgb(0 0 0 / 0.6);
+  --bg: #0f0f0e;
+  --surface: #181817;
+  --surface-hover: #201f1e;
+  --elevated: #1a1a19;
+  --fg: #edece8;
+  --muted: #94928b;
+  --faint: #6a6863;
+  --line: rgb(237 236 232 / 0.11);
+  --line-strong: rgb(237 236 232 / 0.22);
+  --accent: #ff5c1a;
+  --accent-ink: #ff7a45;
+  --accent-fg: #0f0f0e;
+  --accent-soft: rgb(255 92 26 / 0.12);
+  --like: #ff5c1a;
+  --repost: #3fb872;
+  --danger: #f2554a;
+  --skeleton: #1f1e1d;
+  --overlay: rgb(0 0 0 / 0.62);
   color-scheme: dark;
 }
 
@@ -53,9 +62,11 @@
   --color-elevated: var(--elevated);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
-  --color-border: var(--border);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-like: var(--like);
@@ -64,34 +75,35 @@
   --color-skeleton: var(--skeleton);
   --color-overlay: var(--overlay);
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter Tight Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
 
-  --radius-card: 1rem;
-  --radius-pill: 9999px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
 
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --animate-toast-in: toast-in 220ms var(--ease-spring);
-  --animate-shake: shake 360ms ease-in-out;
+  --animate-pulse-soft: pulse-soft 1.8s ease-in-out infinite;
+  --animate-enter: enter 220ms var(--ease-enter);
+  --animate-shake: shake 320ms var(--ease-out);
 
-  @keyframes toast-in {
-    from { opacity: 0; transform: translateY(12px) scale(0.96); }
-    to { opacity: 1; transform: none; }
+  @keyframes pulse-soft {
+    50% { opacity: 0.55; }
+  }
+
+  @keyframes enter {
+    from { opacity: 0; transform: translateY(6px); }
   }
 
   @keyframes shake {
-    0%, 100% { transform: translateX(0); }
-    20%, 60% { transform: translateX(-6px); }
-    40%, 80% { transform: translateX(6px); }
-  }
-
-  @keyframes shimmer {
-    0% { opacity: 1; }
-    50% { opacity: 0.45; }
-    100% { opacity: 1; }
+    25% { transform: translateX(-4px); }
+    75% { transform: translateX(4px); }
   }
 }
+
+/* ---------------------------------------------------------------- base */
 
 html,
 body,
@@ -101,17 +113,188 @@ body,
 
 body {
   @apply bg-bg text-fg font-sans antialiased;
+  font-size: 16px;
+  line-height: 1.5;
+  font-feature-settings: "ss01", "cv11";
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Visible focus for keyboard users only. */
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Focus shows at once, in the accent, never animated. */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 6px;
+  transition: none !important;
 }
 
-/* Smooth theme switch, but never for users who prefer reduced motion. */
+/* Numbers that sit in columns or change (counts, dates). */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- buttons
+   One shape, three looks. Hover steps the fill toward the ink and lifts 1px;
+   press sinks 1px and scales .985. Nothing else. */
+
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    white-space: nowrap;
+    user-select: none;
+    transition:
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      color 150ms var(--ease-out),
+      transform 150ms var(--ease-out);
+  }
+
+  .btn-sm {
+    height: 36px;
+    padding: 0 14px;
+    font-size: 14px;
+  }
+
+  .btn-lg {
+    height: 48px;
+    padding: 0 24px;
+    font-size: 16px;
+  }
+
+  .btn-primary {
+    background: var(--fg);
+    color: var(--bg);
+  }
+
+  .btn-secondary {
+    border-color: var(--line-strong);
+    color: var(--fg);
+  }
+
+  .btn-ghost {
+    color: var(--fg);
+  }
+
+  .btn-danger {
+    background: var(--danger);
+    color: #fff;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn:not(:disabled):hover {
+      transform: translateY(-1px);
+    }
+    .btn-primary:not(:disabled):hover {
+      background: color-mix(in oklab, var(--fg) 84%, var(--bg));
+    }
+    .btn-secondary:not(:disabled):hover {
+      background: var(--surface);
+      border-color: color-mix(in oklab, var(--fg) 45%, transparent);
+    }
+    .btn-ghost:not(:disabled):hover {
+      background: var(--surface);
+    }
+    .btn-danger:not(:disabled):hover {
+      background: color-mix(in oklab, var(--danger) 86%, var(--fg));
+    }
+  }
+
+  .btn:not(:disabled):active {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: 90ms;
+  }
+
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* Icon-only square button (back, close, more). */
+  .icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-sm);
+    color: var(--fg);
+    transition: background-color 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .icon-btn:hover {
+      background: var(--surface);
+    }
+  }
+
+  /* Text link: a faint hairline at rest, the ink line on hover. */
+  .link {
+    color: var(--accent-ink);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    transition: text-decoration-color 150ms var(--ease-out);
+  }
+
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* Small label: 13px, medium, sentence case. */
+  .label {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+}
+
+/* ---------------------------------------------------------------- motion */
+
+.enter {
+  @apply animate-enter;
+}
+
+.shake {
+  @apply animate-shake;
+}
+
+dialog::backdrop {
+  background: var(--overlay);
+  animation: fade-in 160ms var(--ease-out);
+}
+
+dialog[open] {
+  animation: enter 200ms var(--ease-enter);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   body {
     transition: background-color 200ms ease, color 200ms ease;
@@ -127,21 +310,4 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-.toast-enter {
-  @apply animate-toast-in;
-}
-
-.shake {
-  @apply animate-shake;
-}
-
-/* Native <dialog>: fade the backdrop in. */
-dialog::backdrop {
-  animation: backdrop-in 160ms ease-out;
-}
-
-@keyframes backdrop-in {
-  from { opacity: 0; }
 }

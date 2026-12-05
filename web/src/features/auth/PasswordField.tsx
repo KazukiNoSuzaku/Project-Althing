@@ -17,44 +17,43 @@ export function PasswordField({ label = "Password", value, error, showStrength =
   const [visible, setVisible] = useState(false);
   const strength = passwordStrength(value);
 
+  const meter =
+    showStrength && value && !error ? (
+      <span className="flex items-center gap-3">
+        <span className="flex flex-1 gap-1" aria-hidden>
+          {[1, 2, 3, 4].map((i) => (
+            <span
+              key={i}
+              className={clsx("h-[3px] flex-1 transition-colors duration-150", i <= strength.score ? strength.color : "bg-line")}
+            />
+          ))}
+        </span>
+        <span className="w-16 text-right text-[13px] font-medium text-fg">{strength.label}</span>
+      </span>
+    ) : showStrength ? (
+      "At least 8 characters."
+    ) : undefined;
+
   return (
-    <div>
-      <TextField
-        label={label}
-        type={visible ? "text" : "password"}
-        value={value}
-        error={error}
-        hint={showStrength && value ? undefined : showStrength ? "At least 8 characters." : undefined}
-        trailing={
-          <button
-            type="button"
-            onClick={() => setVisible((v) => !v)}
-            className="-my-1 rounded-full p-1 text-muted hover:text-fg"
-            aria-label={visible ? "Hide password" : "Show password"}
-            aria-pressed={visible}
-          >
-            {visible ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
-          </button>
-        }
-        {...rest}
-      />
-      {showStrength && value && !error && (
-        <div className="-mt-4 mb-1 flex items-center gap-3 px-1" aria-live="polite">
-          <div className="flex flex-1 gap-1" aria-hidden>
-            {[0, 1, 2, 3].map((i) => (
-              <span
-                key={i}
-                className={clsx(
-                  "h-1 flex-1 rounded-full transition-colors",
-                  i < strength.score ? strength.color : "bg-skeleton",
-                )}
-              />
-            ))}
-          </div>
-          <span className="w-14 text-right text-xs font-semibold text-muted">{strength.label}</span>
-        </div>
-      )}
-    </div>
+    <TextField
+      label={label}
+      type={visible ? "text" : "password"}
+      value={value}
+      error={error}
+      hint={meter}
+      trailing={
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          className="icon-btn size-10 text-muted hover:text-fg"
+          aria-label={visible ? "Hide password" : "Show password"}
+          aria-pressed={visible}
+        >
+          {visible ? <EyeOff className="size-[18px]" strokeWidth={1.8} /> : <Eye className="size-[18px]" strokeWidth={1.8} />}
+        </button>
+      }
+      {...rest}
+    />
   );
 }
 
@@ -69,8 +68,8 @@ function passwordStrength(password: string): { score: number; label: string; col
 
   const levels = [
     { label: "Weak", color: "bg-danger" },
-    { label: "Okay", color: "bg-amber-500" },
-    { label: "Good", color: "bg-repost" },
+    { label: "Fair", color: "bg-fg" },
+    { label: "Good", color: "bg-fg" },
     { label: "Strong", color: "bg-repost" },
   ];
   return { score, ...(levels[score - 1] ?? levels[0]!) };

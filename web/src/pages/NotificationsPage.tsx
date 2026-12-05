@@ -1,4 +1,3 @@
-import { Bell } from "lucide-react";
 import { useState } from "react";
 
 import { HeaderTabs, PageHeader } from "../components/layout/PageHeader";
@@ -18,9 +17,8 @@ export function NotificationsPage() {
         <HeaderTabs tabs={TABS} active={tab} onChange={setTab} />
       </PageHeader>
       <EmptyState
-        icon={Bell}
-        title="Nothing to see here — yet"
-        description="Likes, replies, mentions and new followers will appear here in real time."
+        title="No notifications yet"
+        description="Likes, replies, mentions and new followers show up here as they happen."
       />
     </>
   );
