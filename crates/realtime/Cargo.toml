@@ -1,0 +1,16 @@
+[package]
+name = "althing-realtime"
+description = "In-memory pub/sub hub that pushes events to each user's open connections"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

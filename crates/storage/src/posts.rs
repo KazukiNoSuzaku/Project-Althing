@@ -170,7 +170,7 @@ const NOT_EMPTY_TOMBSTONE: &str = "(p.deleted_at IS NULL OR EXISTS \
     (SELECT 1 FROM posts r WHERE r.reply_to_id = p.id AND r.deleted_at IS NULL))";
 
 /// Sorts after every ULID, so "no cursor" means "from the newest".
-const CURSOR_START: &str = "~";
+pub(crate) const CURSOR_START: &str = "~";
 
 /// Deepest conversation the post page walks up.
 const MAX_ANCESTORS: i64 = 100;
@@ -235,6 +235,25 @@ impl Posts<'_> {
             .map(|post| (post.id.clone(), post))
             .collect();
         Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
+    }
+
+    /// Top-level posts newer than `after` from accounts `viewer` follows,
+    /// newest first: what a client missed while it was disconnected.
+    pub async fn following_since(
+        &self,
+        viewer: &str,
+        after: &str,
+        limit: u32,
+    ) -> Result<Vec<PostRecord>, StorageError> {
+        let sql = format!(
+            "{POST_SELECT} WHERE p.id IN (                 SELECT p2.id FROM follows f JOIN posts p2 ON p2.author_id = f.followee_id                 WHERE f.follower_id = ?1 AND p2.id > ?2 AND p2.reply_to_id IS NULL AND p2.deleted_at IS NULL                 ORDER BY p2.id DESC LIMIT ?3)              AND {VISIBLE} ORDER BY p.id DESC"
+        );
+        Ok(sqlx::query_as(&sql)
+            .bind(viewer)
+            .bind(after)
+            .bind(limit)
+            .fetch_all(self.db.read())
+            .await?)
     }
 
     /// A post with its ancestors, the author's continuation and its replies.
@@ -837,7 +856,7 @@ async fn prune_tombstones(conn: &mut SqliteConnection, id: String) -> Result<(),
 }
 
 /// `?start, ?start+1, …` for `count` numbered parameters.
-fn placeholders(start: usize, count: usize) -> String {
+pub(crate) fn placeholders(start: usize, count: usize) -> String {
     (start..start + count)
         .map(|n| format!("?{n}"))
         .collect::<Vec<_>>()

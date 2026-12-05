@@ -50,7 +50,9 @@ cargo run --release -p althing-seed -- --data-dir data --users 5000 --posts 1000
 The data directory must be empty (stop the server first). Follower counts
 follow a power law, replies cluster around recent posts, and engagement grows
 with an author's audience. Every account's password is `password123`; log in
-as `demo` to see a full following feed. At the end the tool prints the
+as `demo` to see a full following feed and a busy notifications page (the
+seed queues recent activity on demo's posts as outbox events; the server turns
+them into notifications when it starts). At the end the tool prints the
 follower distribution and the following-feed latency it measured.
 
 ## Checks
@@ -68,7 +70,9 @@ cargo test --workspace            # also regenerates web/src/api/generated (Type
 crates/domain    core types (IDs, validated values); no I/O
 crates/storage   SQLite setup, writer actor, migrations, repositories
 crates/media     image decoding, cropping and WebP encoding (shared with the browser)
-crates/api       Axum routes, auth and sessions, middleware, error mapping
+crates/realtime  in-memory hub: a broadcast channel per online user
+crates/api       Axum routes, auth and sessions, middleware, error mapping,
+                 WebSocket endpoint, outbox dispatcher
 crates/wasm      Rust compiled to WebAssembly: image preparation in the browser
 crates/server    the `althing` binary: config, logging, startup and shutdown
 crates/seed      `althing-seed`: generates a large, realistic dataset

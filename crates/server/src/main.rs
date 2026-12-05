@@ -45,7 +45,8 @@ async fn main() -> anyhow::Result<()> {
             secure_cookies: config.secure_cookies,
         },
     );
-    let maintenance = spawn_maintenance(state.clone(), shutdown_rx);
+    let maintenance = spawn_maintenance(state.clone(), shutdown_rx.clone());
+    let dispatcher = tokio::spawn(althing_api::dispatcher::run(state.clone(), shutdown_rx));
     let app = althing_api::app(state, config.web_dir.as_deref());
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
@@ -62,8 +63,13 @@ async fn main() -> anyhow::Result<()> {
     // `Writer` handle is gone at this point, so the writer actor stops.
     tracing::info!("HTTP server stopped; stopping background jobs");
     drop(shutdown_tx);
-    if let Err(error) = maintenance.await {
-        tracing::error!(%error, "maintenance task failed");
+    for (name, task) in [
+        ("maintenance", maintenance),
+        ("outbox dispatcher", dispatcher),
+    ] {
+        if let Err(error) = task.await {
+            tracing::error!(%error, "{name} task failed");
+        }
     }
     writer_task.shutdown(Duration::from_secs(10)).await;
     tracing::info!("shutdown complete");

@@ -8,6 +8,7 @@ use althing_storage::{
     engagement::Engagement,
     graph::{ListedUser, Relationship},
     media::MediaRecord,
+    notifications::{NotificationActor, NotificationKind as Kind, NotificationRecord},
     posts::{FeedEntry, PostRecord, Thread},
     users::UserRecord,
 };
@@ -470,6 +471,181 @@ impl PageQuery {
             .unwrap_or(Self::DEFAULT_LIMIT)
             .clamp(1, Self::MAX_LIMIT)
     }
+}
+
+// ---------------------------------------------------------------- notifications
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum NotificationKind {
+    Like,
+    Repost,
+    Follow,
+    Reply,
+    Quote,
+    Mention,
+}
+
+impl From<Kind> for NotificationKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Like => Self::Like,
+            Kind::Repost => Self::Repost,
+            Kind::Follow => Self::Follow,
+            Kind::Reply => Self::Reply,
+            Kind::Quote => Self::Quote,
+            Kind::Mention => Self::Mention,
+        }
+    }
+}
+
+impl From<NotificationActor> for AuthorView {
+    fn from(actor: NotificationActor) -> Self {
+        Self {
+            id: actor.id,
+            username: actor.username,
+            display_name: actor.display_name,
+            avatar_url: media_url(actor.avatar_path),
+        }
+    }
+}
+
+impl From<UserRecord> for AuthorView {
+    fn from(user: UserRecord) -> Self {
+        Self {
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            avatar_url: media_url(user.avatar_path),
+        }
+    }
+}
+
+/// "Ada and 12 others liked your post": one group of activity.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct NotificationView {
+    pub id: String,
+    pub kind: NotificationKind,
+    /// The most recent few people, newest first.
+    pub actors: Vec<AuthorView>,
+    /// Everyone in the group (`actors` shows at most three).
+    #[ts(type = "number")]
+    pub actor_count: i64,
+    /// Like and repost: your post. Reply, quote and mention: their post.
+    /// Follow: `null`.
+    pub post: Option<PostView>,
+    /// When the group last changed, in milliseconds since the Unix epoch.
+    #[ts(type = "number")]
+    pub updated_at: i64,
+    pub read: bool,
+}
+
+impl From<NotificationRecord> for NotificationView {
+    fn from(n: NotificationRecord) -> Self {
+        Self {
+            id: n.id,
+            kind: n.kind.into(),
+            actors: n.actors.into_iter().map(AuthorView::from).collect(),
+            actor_count: n.actor_count,
+            post: n.post.map(PostView::from),
+            updated_at: n.updated_at,
+            read: n.read,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct NotificationPage {
+    pub items: Vec<NotificationView>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum NotificationFilter {
+    #[default]
+    All,
+    Mentions,
+    Follows,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NotificationQuery {
+    #[serde(default)]
+    pub filter: NotificationFilter,
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+}
+
+impl NotificationQuery {
+    pub fn page(&self) -> PageQuery {
+        PageQuery {
+            cursor: self.cursor.clone(),
+            limit: self.limit,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct UnreadCount {
+    /// Unread notification groups, at most 100 (shown as "99+").
+    #[ts(type = "number")]
+    pub count: i64,
+}
+
+// ---------------------------------------------------------------- realtime
+
+/// A message the server pushes over the WebSocket (`/api/v1/ws`). The
+/// client never needs to send anything.
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum ServerEvent {
+    /// The first message on every connection.
+    Hello {
+        #[ts(type = "number")]
+        unread_notifications: i64,
+        /// Posts from people you follow that arrived while you were away
+        /// (only when reconnecting with `?since=`), newest first.
+        new_posts: Vec<NewPostView>,
+        /// Send back as `?since=` when reconnecting.
+        cursor: String,
+    },
+    /// Your notifications changed. `preview` is set when something new
+    /// happened (not when they were read in another tab).
+    Notification {
+        #[ts(type = "number")]
+        unread_notifications: i64,
+        preview: Option<NotificationPreview>,
+    },
+    /// Someone you follow posted.
+    NewPost {
+        post: NewPostView,
+        /// Send back as `?since=` when reconnecting.
+        cursor: String,
+    },
+    /// This connection fell behind and missed messages: refetch.
+    Resync,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct NewPostView {
+    pub id: String,
+    pub author: AuthorView,
+}
+
+/// Enough to show "Ada liked your post" in a toast.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct NotificationPreview {
+    pub kind: NotificationKind,
+    pub actor: AuthorView,
 }
 
 // ---------------------------------------------------------------- auth

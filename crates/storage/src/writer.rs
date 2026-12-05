@@ -6,11 +6,11 @@
 //! async closure over an `mpsc` channel and get the result back on a `oneshot`
 //! channel. The bounded channel applies back-pressure when writes pile up.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use sqlx::{Connection, SqliteConnection};
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot},
     task::JoinHandle,
 };
 
@@ -35,6 +35,7 @@ where
 #[derive(Clone)]
 pub struct Writer {
     jobs: mpsc::Sender<Job>,
+    committed: Arc<Notify>,
 }
 
 impl Writer {
@@ -54,7 +55,16 @@ impl Writer {
             tracing::debug!("database writer stopped");
         });
 
-        (Self { jobs }, WriterTask(handle))
+        let committed = Arc::new(Notify::new());
+        (Self { jobs, committed }, WriterTask(handle))
+    }
+
+    /// Signalled after every successful commit. Background workers wait on it
+    /// to react to new outbox events at once instead of polling. (A signal
+    /// sent while nobody waits is kept, so a commit is never missed.)
+    #[must_use]
+    pub fn commit_signal(&self) -> Arc<Notify> {
+        Arc::clone(&self.committed)
     }
 
     /// Runs `f` inside a transaction on the write connection.
@@ -87,10 +97,14 @@ impl Writer {
         F: for<'c> FnOnce(&'c mut SqliteConnection) -> BoxFuture<'c, Result<T, E>> + Send + 'static,
     {
         let (reply_tx, reply_rx) = oneshot::channel();
+        let committed = Arc::clone(&self.committed);
 
         let work = job(move |conn| {
             Box::pin(async move {
                 let result = run_in_transaction(conn, f).await;
+                if result.is_ok() {
+                    committed.notify_one();
+                }
                 // The caller may have gone away (e.g. request cancelled); that's fine.
                 let _ = reply_tx.send(result);
             })

@@ -1,7 +1,8 @@
 import { useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import type { PostPage } from "../../api/client";
+import { useLoadMore } from "../../lib/useLoadMore";
 import { Button } from "../ui/Button";
 import { Skeleton } from "../ui/Skeleton";
 import { Spinner } from "../ui/Spinner";
@@ -27,18 +28,8 @@ export function PostFeed({
     enabled,
   });
 
-  const sentinel = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
-  useEffect(() => {
-    const element = sentinel.current;
-    if (!element || !hasNextPage) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => entry?.isIntersecting && !isFetchingNextPage && void fetchNextPage(),
-      { rootMargin: "800px 0px" }, // start early so scrolling never hits the end
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const sentinel = useLoadMore({ hasMore: hasNextPage, loading: isFetchingNextPage, loadMore: fetchNextPage });
 
   if (query.isPending) return <FeedSkeleton />;
   if (query.isError) {

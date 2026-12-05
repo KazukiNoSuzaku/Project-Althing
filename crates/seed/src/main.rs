@@ -173,6 +173,11 @@ async fn main() -> Result<()> {
     let phase = Instant::now();
     let mut rank: Vec<u32> = (0..u32::try_from(n)?).collect();
     rank.shuffle(&mut rng);
+    // `demo` is the 100th most popular account: a busy profile and a full
+    // notifications page, without being a celebrity.
+    if let Some(at) = rank.iter().position(|&user| user == 0) {
+        rank.swap(at, 99.min(n - 1));
+    }
     let popularity = Zipf::new(u64::try_from(n)?, 1.05)?;
     let follows_per_user = LogNormal::new(3.0, 0.9)?; // median ≈ 20
     let mut followers = vec![0u32; n];
@@ -335,6 +340,20 @@ async fn main() -> Result<()> {
     report("likes", total_likes, phase.elapsed());
     println!("{:>12} reposts", group(total_reposts));
 
+    // Recent activity aimed at `demo`, queued as outbox events: the server's
+    // dispatcher turns them into notifications when it starts, the same way
+    // it handles live activity.
+    for sql in DEMO_EVENTS {
+        db.execute_on_writer(sql).await?;
+    }
+    let queued = db
+        .count("SELECT COUNT(*) FROM outbox_events WHERE processed_at IS NULL")
+        .await?;
+    println!(
+        "{:>12} events queued for @demo's notifications",
+        group(usize::try_from(queued)?)
+    );
+
     let phase = Instant::now();
     db.execute_on_writer("ANALYZE").await?;
     println!("{:>12} ANALYZE in {:.1?}", "", phase.elapsed());
@@ -379,6 +398,35 @@ async fn main() -> Result<()> {
     writer_task.shutdown(Duration::from_secs(30)).await;
     Ok(())
 }
+
+/// Outbox events for the latest likes, reposts, follows, replies and quotes
+/// that `demo` would be notified about (most recent first, capped).
+const DEMO_EVENTS: [&str; 4] = [
+    "INSERT INTO outbox_events (id, kind, payload, created_at) \
+     SELECT 'seed-like-' || l.id, 'like.created', \
+            json_object('user_id', l.user_id, 'post_id', l.post_id, 'author_id', p.author_id), l.created_at \
+     FROM likes l JOIN posts p ON p.id = l.post_id \
+     WHERE p.author_id = (SELECT id FROM users WHERE username = 'demo') \
+     ORDER BY l.created_at DESC LIMIT 2000",
+    "INSERT INTO outbox_events (id, kind, payload, created_at) \
+     SELECT 'seed-repost-' || r.id, 'repost.created', \
+            json_object('user_id', r.user_id, 'post_id', r.post_id, 'author_id', p.author_id), r.created_at \
+     FROM reposts r JOIN posts p ON p.id = r.post_id \
+     WHERE p.author_id = (SELECT id FROM users WHERE username = 'demo') \
+     ORDER BY r.created_at DESC LIMIT 400",
+    "INSERT INTO outbox_events (id, kind, payload, created_at) \
+     SELECT 'seed-follow-' || f.follower_id, 'follow.created', \
+            json_object('follower_id', f.follower_id, 'followee_id', f.followee_id), f.created_at \
+     FROM follows f WHERE f.followee_id = (SELECT id FROM users WHERE username = 'demo') \
+     ORDER BY f.created_at DESC LIMIT 400",
+    "INSERT INTO outbox_events (id, kind, payload, created_at) \
+     SELECT 'seed-post-' || p.id, 'post.created', \
+            json_object('post_id', p.id, 'author_id', p.author_id, 'reply_to_id', p.reply_to_id), p.created_at \
+     FROM posts p LEFT JOIN posts parent ON parent.id = p.reply_to_id \
+                  LEFT JOIN posts quoted ON quoted.id = p.quote_of_id \
+     WHERE (SELECT id FROM users WHERE username = 'demo') IN (parent.author_id, quoted.author_id) \
+     ORDER BY p.created_at DESC LIMIT 300",
+];
 
 /// A post index skewed towards the most recent ones (log-uniform distance),
 /// the way conversations cluster around new posts.

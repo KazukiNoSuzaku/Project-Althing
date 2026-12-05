@@ -9,6 +9,7 @@
  */
 
 import type { ApiErrorBody } from "./generated/ApiErrorBody";
+import type { AuthorView } from "./generated/AuthorView";
 import type { CurrentUser } from "./generated/CurrentUser";
 import type { FieldError } from "./generated/FieldError";
 import type { HealthResponse } from "./generated/HealthResponse";
@@ -20,6 +21,12 @@ import type { EngagementView } from "./generated/EngagementView";
 import type { FeedItem } from "./generated/FeedItem";
 import type { ListedProfile } from "./generated/ListedProfile";
 import type { MediaView } from "./generated/MediaView";
+import type { NewPostView } from "./generated/NewPostView";
+import type { NotificationFilter } from "./generated/NotificationFilter";
+import type { NotificationKind } from "./generated/NotificationKind";
+import type { NotificationPage } from "./generated/NotificationPage";
+import type { NotificationPreview } from "./generated/NotificationPreview";
+import type { NotificationView } from "./generated/NotificationView";
 import type { PostPage } from "./generated/PostPage";
 import type { PostView } from "./generated/PostView";
 import type { ProfilePage } from "./generated/ProfilePage";
@@ -27,12 +34,15 @@ import type { ProfileView } from "./generated/ProfileView";
 import type { PublicProfile } from "./generated/PublicProfile";
 import type { RelationshipView } from "./generated/RelationshipView";
 import type { RepostedBy } from "./generated/RepostedBy";
+import type { ServerEvent } from "./generated/ServerEvent";
 import type { ThreadView } from "./generated/ThreadView";
 import type { SignupRequest } from "./generated/SignupRequest";
+import type { UnreadCount } from "./generated/UnreadCount";
 import type { UpdateProfileRequest } from "./generated/UpdateProfileRequest";
 import type { UsernameAvailability } from "./generated/UsernameAvailability";
 
 export type {
+  AuthorView,
   CurrentUser,
   DraftPost,
   EngagementView,
@@ -40,6 +50,12 @@ export type {
   ListedProfile,
   LoginRequest,
   MediaView,
+  NewPostView,
+  NotificationFilter,
+  NotificationKind,
+  NotificationPage,
+  NotificationPreview,
+  NotificationView,
   PostPage,
   PostView,
   ProfilePage,
@@ -47,6 +63,7 @@ export type {
   PublicProfile,
   RelationshipView,
   RepostedBy,
+  ServerEvent,
   SignupRequest,
   ThreadView,
   UpdateProfileRequest,
@@ -166,7 +183,19 @@ export const api = {
   bookmarks: (cursor?: string | null) => request<PostPage>("GET", `/bookmarks${pageQuery(cursor)}`),
   react: (id: string, reaction: Reaction, on: boolean) =>
     request<EngagementView>(on ? "POST" : "DELETE", `/posts/${enc(id)}/${reaction}`),
+
+  // notifications
+  notifications: (filter: NotificationFilter, cursor?: string | null) =>
+    request<NotificationPage>("GET", `/notifications${pageQuery(cursor, { filter })}`),
+  unreadCount: () => request<UnreadCount>("GET", "/notifications/unread-count"),
+  markNotificationsRead: () => request<UnreadCount>("POST", "/notifications/read"),
 };
+
+/** The realtime WebSocket's URL (same origin; `since` resumes after a disconnect). */
+export function realtimeUrl(since: string | null): string {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}${BASE}/ws${since ? `?since=${enc(since)}` : ""}`;
+}
 
 /** Link to a post's page. */
 export function postPath(post: { id: string; author: { username: string } }): string {

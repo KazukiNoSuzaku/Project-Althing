@@ -7,6 +7,7 @@ import { PostFeed } from "../components/post/PostFeed";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Composer } from "../features/compose/Composer";
 import { postKeys } from "../features/posts/queries";
+import { NewPostsPill } from "../features/realtime/NewPostsPill";
 
 const FEED_TABS = [
   { id: "for-you", label: "For you" },
@@ -31,6 +32,7 @@ export function HomePage() {
       <PageHeader title="Home" trailing={import.meta.env.DEV ? <ServerStatus /> : undefined}>
         <HeaderTabs tabs={FEED_TABS} active={tab} onChange={changeTab} />
       </PageHeader>
+      <NewPostsPill feedKey={postKeys.feed(tab === "following" ? "following" : "latest")} />
       <div className="hidden sm:block">
         <Composer />
       </div>

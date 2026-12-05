@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod csrf;
+pub mod dispatcher;
 mod dto;
 mod error;
 mod media_store;
@@ -23,8 +24,9 @@ use tower_http::{
 pub use error::ApiError;
 pub use state::{ApiConfig, AppState};
 
-/// Periodic housekeeping: deletes expired sessions and post images that were
-/// uploaded but never posted (after a day). Safe to run at any time.
+/// Periodic housekeeping: deletes expired sessions, post images that were
+/// uploaded but never posted (after a day), and outbox events processed more
+/// than a week ago. Safe to run at any time.
 pub async fn run_maintenance(state: &AppState) {
     match state.db().sessions().delete_expired().await {
         Ok(0) => {}
@@ -42,6 +44,12 @@ pub async fn run_maintenance(state: &AppState) {
             }
         }
         Err(error) => tracing::warn!(%error, "upload cleanup failed"),
+    }
+    const WEEK_MS: i64 = 7 * DAY_MS;
+    match state.db().outbox().delete_processed(WEEK_MS).await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "deleted processed outbox events"),
+        Err(error) => tracing::warn!(%error, "outbox cleanup failed"),
     }
 }
 

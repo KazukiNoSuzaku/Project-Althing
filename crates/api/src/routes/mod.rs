@@ -1,6 +1,8 @@
 mod auth;
 mod health;
+mod notifications;
 mod posts;
+mod realtime;
 mod users;
 
 use axum::{
@@ -20,6 +22,8 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(auth::router())
         .merge(users::router())
         .merge(posts::router())
+        .merge(notifications::router())
+        .merge(realtime::router())
 }
 
 /// Reads the multipart field named `file`.

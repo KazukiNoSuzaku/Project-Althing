@@ -67,10 +67,10 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] UI: infinite scroll, optimistic like/repost/bookmark, double-tap to like, lightbox, share sheet
 
 ## Phase 4: Real-time
-- [ ] Outbox dispatcher worker; idempotent handlers
-- [ ] Notifications (grouped), WebSocket hub, reconnect with catch-up cursor
-- [ ] "New posts" pill on the home feed; live notification badge
-- [ ] UI: notifications page with filter tabs, toasts
+- [x] Outbox dispatcher worker; idempotent handlers
+- [x] Notifications (grouped), WebSocket hub, reconnect with catch-up cursor
+- [x] "New posts" pill on the home feed; live notification badge
+- [x] UI: notifications page with filter tabs, toasts
 
 ## Phase 5: Messages
 - [ ] Conversations (one-to-one and group), messages, reactions, read receipts

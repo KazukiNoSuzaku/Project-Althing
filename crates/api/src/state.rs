@@ -4,9 +4,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use althing_realtime::Hub;
 use althing_storage::Db;
 
-use crate::media_store::MediaStore;
+use crate::{dto::ServerEvent, media_store::MediaStore};
+
+/// Messages are serialized once and shared by every connection they go to.
+pub type RealtimeHub = Hub<Arc<str>>;
+
+/// How many messages a connection may fall behind before it's told to resync.
+const CONNECTION_BUFFER: usize = 64;
 
 /// Settings the API needs at runtime.
 #[derive(Debug, Clone)]
@@ -28,6 +35,7 @@ struct Inner {
     db: Db,
     config: ApiConfig,
     media: MediaStore,
+    hub: RealtimeHub,
     started_at: Instant,
 }
 
@@ -39,6 +47,7 @@ impl AppState {
                 db,
                 media: MediaStore::new(config.media_dir.clone()),
                 config,
+                hub: Hub::new(CONNECTION_BUFFER),
                 started_at: Instant::now(),
             }),
         }
@@ -57,6 +66,25 @@ impl AppState {
     #[must_use]
     pub fn media(&self) -> &MediaStore {
         &self.inner.media
+    }
+
+    /// Users' open WebSocket connections.
+    #[must_use]
+    pub fn hub(&self) -> &RealtimeHub {
+        &self.inner.hub
+    }
+
+    /// Sends `event` to every open connection of `user` (none if offline).
+    pub fn push(&self, user: &str, event: &ServerEvent) {
+        if !self.hub().is_online(user) {
+            return;
+        }
+        match serde_json::to_string(event) {
+            Ok(json) => {
+                self.hub().send(user, Arc::from(json));
+            }
+            Err(error) => tracing::error!(%error, "couldn't serialize a realtime event"),
+        }
     }
 
     #[must_use]

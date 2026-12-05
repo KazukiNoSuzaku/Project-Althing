@@ -241,4 +241,27 @@ impl Graph<'_> {
             .fetch_all(self.db.read())
             .await?)
     }
+
+    /// Which of `candidates` follow `followee`. Used to reach only the
+    /// followers who are online, however many followers there are.
+    pub async fn followers_among(
+        &self,
+        followee: &str,
+        candidates: &[String],
+    ) -> Result<Vec<String>, StorageError> {
+        let mut found = Vec::new();
+        // SQLite allows 32,766 parameters; stay well below.
+        for chunk in candidates.chunks(500) {
+            let sql = format!(
+                "SELECT follower_id FROM follows WHERE followee_id = ?1 AND follower_id IN ({})",
+                crate::posts::placeholders(2, chunk.len())
+            );
+            let mut query = sqlx::query_scalar::<_, String>(&sql).bind(followee);
+            for id in chunk {
+                query = query.bind(id);
+            }
+            found.extend(query.fetch_all(self.db.read()).await?);
+        }
+        Ok(found)
+    }
 }

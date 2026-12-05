@@ -16,6 +16,7 @@ use tower::ServiceExt;
 pub struct TestApp {
     _dir: tempfile::TempDir,
     router: Router,
+    pub state: AppState,
     pub media_dir: PathBuf,
 }
 
@@ -69,10 +70,31 @@ impl TestApp {
             },
         );
         Self {
-            router: app(state, None),
+            router: app(state.clone(), None),
+            state,
             media_dir,
             _dir: dir,
         }
+    }
+
+    /// Runs the outbox dispatcher until every pending event is handled (the
+    /// server does this in the background).
+    pub async fn dispatch(&self) -> usize {
+        althing_api::dispatcher::drain(&self.state)
+            .await
+            .expect("dispatch")
+    }
+
+    /// Serves the app on a real local port (for WebSocket tests). Returns
+    /// `host:port`.
+    pub async fn serve(&self) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address").to_string();
+        let router = self.router.clone();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        address
     }
 
     pub async fn send(&self, request: Request<Body>) -> TestResponse {

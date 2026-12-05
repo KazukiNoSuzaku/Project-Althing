@@ -5,6 +5,8 @@ import { NavLink, Outlet } from "react-router";
 
 import { useLogout, useMe } from "../../features/auth/session";
 import { ComposeProvider, useCompose } from "../../features/compose/ComposeProvider";
+import { badgeText, useUnreadCount } from "../../features/notifications/queries";
+import { RealtimeProvider } from "../../features/realtime/RealtimeProvider";
 import { Avatar } from "../ui/Avatar";
 import { Mark, Wordmark } from "../ui/Logo";
 import { BOOKMARKS_ITEM, NAV_ITEMS, SETTINGS_ITEM, type NavItem } from "./navigation";
@@ -19,9 +21,11 @@ import { RightRail } from "./RightRail";
  */
 export function AppShell() {
   return (
-    <ComposeProvider>
-      <Shell />
-    </ComposeProvider>
+    <RealtimeProvider>
+      <ComposeProvider>
+        <Shell />
+      </ComposeProvider>
+    </RealtimeProvider>
   );
 }
 
@@ -89,8 +93,12 @@ function SideNav() {
                     isActive ? "opacity-100" : "opacity-0",
                   )}
                 />
-                <Icon className="size-[21px]" strokeWidth={isActive ? 2.1 : 1.7} />
+                <span className="relative">
+                  <Icon className="size-[21px]" strokeWidth={isActive ? 2.1 : 1.7} />
+                  {to === "/notifications" && <UnreadBadge className="absolute -top-1.5 left-3 xl:hidden" />}
+                </span>
                 <span className="hidden text-[16px] tracking-[-0.01em] xl:inline">{label}</span>
+                {to === "/notifications" && <UnreadBadge className="ml-auto hidden xl:grid" />}
               </>
             )}
           </NavLink>
@@ -188,7 +196,10 @@ function BottomTabBar() {
           {({ isActive }) => (
             <>
               {isActive && <span aria-hidden className="absolute inset-x-5 top-0 h-0.5 bg-accent" />}
-              <Icon className="size-[22px]" strokeWidth={isActive ? 2.1 : 1.7} />
+              <span className="relative">
+                <Icon className="size-[22px]" strokeWidth={isActive ? 2.1 : 1.7} />
+                {to === "/notifications" && <UnreadBadge className="absolute -top-1.5 left-3" />}
+              </span>
             </>
           )}
         </NavLink>
@@ -202,6 +213,24 @@ function BottomTabBar() {
         )}
       </NavLink>
     </nav>
+  );
+}
+
+/** Unread notifications: on the bell, or after the label in the wide nav. */
+function UnreadBadge({ className }: { className?: string }) {
+  const unread = useUnreadCount();
+  if (unread === 0) return null;
+  return (
+    <span
+      className={clsx(
+        "grid h-[17px] min-w-[17px] place-items-center rounded-sm bg-accent px-1 font-mono text-[10.5px] leading-none font-semibold text-accent-fg tnum",
+        className,
+      )}
+    >
+      <span className="sr-only">, </span>
+      {badgeText(unread)}
+      <span className="sr-only"> unread</span>
+    </span>
   );
 }
 
