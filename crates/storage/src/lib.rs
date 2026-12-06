@@ -10,6 +10,7 @@ pub mod engagement;
 mod error;
 pub mod graph;
 pub mod media;
+pub mod messages;
 pub mod notifications;
 pub mod outbox;
 pub mod posts;

@@ -1,5 +1,6 @@
 mod auth;
 mod health;
+mod messages;
 mod notifications;
 mod posts;
 mod realtime;
@@ -23,6 +24,7 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(users::router())
         .merge(posts::router())
         .merge(notifications::router())
+        .merge(messages::router())
         .merge(realtime::router())
 }
 

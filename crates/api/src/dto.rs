@@ -8,6 +8,10 @@ use althing_storage::{
     engagement::Engagement,
     graph::{ListedUser, Relationship},
     media::MediaRecord,
+    messages::{
+        ConversationKind as StoredConversationKind, InboxCounts as StoredInboxCounts,
+        MessageKind as StoredMessageKind, MessageRecord, Participant,
+    },
     notifications::{NotificationActor, NotificationKind as Kind, NotificationRecord},
     posts::{FeedEntry, PostRecord, Thread},
     users::UserRecord,
@@ -598,10 +602,281 @@ pub struct UnreadCount {
     pub count: i64,
 }
 
+// ---------------------------------------------------------------- messages
+
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ConversationKind {
+    Direct,
+    Group,
+}
+
+impl From<StoredConversationKind> for ConversationKind {
+    fn from(kind: StoredConversationKind) -> Self {
+        match kind {
+            StoredConversationKind::Direct => Self::Direct,
+            StoredConversationKind::Group => Self::Group,
+        }
+    }
+}
+
+/// The viewer's own place in a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ConversationStatus {
+    /// In the inbox.
+    Accepted,
+    /// From someone the viewer doesn't follow: accept it, or delete it.
+    Request,
+    /// A request the viewer deleted.
+    Declined,
+}
+
+/// Where another member is. A request that was deleted still shows as
+/// `pending`, so nobody learns that theirs was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MemberState {
+    Joined,
+    Pending,
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MessageKind {
+    Text,
+    /// "added Bob", "left the group", …: show after the sender's name.
+    System,
+}
+
+impl From<StoredMessageKind> for MessageKind {
+    fn from(kind: StoredMessageKind) -> Self {
+        match kind {
+            StoredMessageKind::Text => Self::Text,
+            StoredMessageKind::System => Self::System,
+        }
+    }
+}
+
+impl From<Participant> for AuthorView {
+    fn from(user: Participant) -> Self {
+        Self {
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            avatar_url: media_url(user.avatar_path),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct MemberView {
+    pub user: AuthorView,
+    pub state: MemberState,
+    /// The newest message they've read. Only for members who have joined
+    /// (a pending request sends no read receipts).
+    pub last_read_id: Option<String>,
+    /// One-to-one conversations only, once both have joined.
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ReactionView {
+    pub user_id: String,
+    pub emoji: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct MessageView {
+    pub id: String,
+    pub conversation_id: String,
+    /// Look the sender up in the conversation's `members`.
+    pub sender_id: String,
+    pub kind: MessageKind,
+    /// Empty when `deleted`.
+    pub body: String,
+    /// Milliseconds since the Unix epoch.
+    #[ts(type = "number")]
+    pub created_at: i64,
+    /// Unsent by the sender.
+    pub deleted: bool,
+    /// One per person, oldest first.
+    pub reactions: Vec<ReactionView>,
+}
+
+impl From<MessageRecord> for MessageView {
+    fn from(m: MessageRecord) -> Self {
+        Self {
+            id: m.id,
+            conversation_id: m.conversation_id,
+            sender_id: m.sender_id,
+            kind: m.kind.into(),
+            body: m.body,
+            created_at: m.created_at,
+            deleted: m.deleted,
+            reactions: m
+                .reactions
+                .into_iter()
+                .map(|r| ReactionView {
+                    user_id: r.user_id,
+                    emoji: r.emoji,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ConversationView {
+    pub id: String,
+    pub kind: ConversationKind,
+    /// Groups only; empty when unnamed (show the members' names).
+    pub title: String,
+    pub status: ConversationStatus,
+    /// Everyone, the viewer and people who left included, in joining order.
+    pub members: Vec<MemberView>,
+    pub last_message: Option<MessageView>,
+    /// Messages from others the viewer hasn't read.
+    #[ts(type = "number")]
+    pub unread_count: i64,
+    /// `false` when one of the two people blocks the other.
+    pub can_send: bool,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ConversationPage {
+    pub items: Vec<ConversationView>,
+    pub next_cursor: Option<String>,
+}
+
+/// Newest first.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct MessagePage {
+    pub items: Vec<MessageView>,
+    pub next_cursor: Option<String>,
+}
+
+/// The Messages badge.
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export)]
+pub struct InboxCounts {
+    /// Conversations with unread messages.
+    #[ts(type = "number")]
+    pub unread: i64,
+    /// Message requests waiting.
+    #[ts(type = "number")]
+    pub requests: i64,
+}
+
+impl From<StoredInboxCounts> for InboxCounts {
+    fn from(c: StoredInboxCounts) -> Self {
+        Self {
+            unread: c.unread,
+            requests: c.requests,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ConversationFolder {
+    #[default]
+    Inbox,
+    Requests,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConversationQuery {
+    #[serde(default)]
+    pub folder: ConversationFolder,
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+}
+
+impl ConversationQuery {
+    pub fn page(&self) -> PageQuery {
+        PageQuery {
+            cursor: self.cursor.clone(),
+            limit: self.limit,
+        }
+    }
+}
+
+/// One username: the one-to-one conversation with them (opened if new).
+/// Two or more: a new group.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateConversationRequest {
+    pub usernames: Vec<String>,
+    /// Groups only.
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct SendMessageRequest {
+    pub body: String,
+    /// The client's own ID for this message (a UUID, say). Sending again
+    /// with the same one returns the original instead of a duplicate.
+    #[serde(default)]
+    pub client_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct ReactRequest {
+    pub emoji: String,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct RenameConversationRequest {
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct AddMembersRequest {
+    pub usernames: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct MarkReadRequest {
+    /// The newest message the reader has seen.
+    pub message_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeopleQuery {
+    #[serde(default)]
+    pub q: String,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct PeopleResult {
+    pub items: Vec<AuthorView>,
+}
+
 // ---------------------------------------------------------------- realtime
 
-/// A message the server pushes over the WebSocket (`/api/v1/ws`). The
-/// client never needs to send anything.
+/// A message the server pushes over the WebSocket (`/api/v1/ws`).
 #[derive(Debug, Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
@@ -615,6 +890,7 @@ pub enum ServerEvent {
         new_posts: Vec<NewPostView>,
         /// Send back as `?since=` when reconnecting.
         cursor: String,
+        inbox: InboxCounts,
     },
     /// Your notifications changed. `preview` is set when something new
     /// happened (not when they were read in another tab).
@@ -629,8 +905,46 @@ pub enum ServerEvent {
         /// Send back as `?since=` when reconnecting.
         cursor: String,
     },
+    /// A new message in one of your conversations (yours too, from
+    /// another tab).
+    Message {
+        message: MessageView,
+        /// The sender's `client_id`, to match it with a message being sent.
+        client_id: Option<String>,
+        /// Your Messages badge afterwards.
+        inbox: InboxCounts,
+    },
+    /// A message was unsent, or its reactions changed.
+    MessageUpdated { message: MessageView },
+    /// A conversation's name or members changed, or you left it: refetch.
+    ConversationUpdated { conversation_id: String },
+    /// Someone read a conversation up to `message_id` (read receipts).
+    Read {
+        conversation_id: String,
+        user_id: String,
+        message_id: String,
+    },
+    /// Your Messages badge changed (you read or accepted something,
+    /// perhaps in another tab).
+    Inbox { inbox: InboxCounts },
+    /// Someone is typing. Show it for a few seconds unless repeated.
+    Typing {
+        conversation_id: String,
+        user_id: String,
+    },
+    /// Someone you talk to one-to-one came online or went offline.
+    Presence { user_id: String, online: bool },
     /// This connection fell behind and missed messages: refetch.
     Resync,
+}
+
+/// What a client may send over the WebSocket.
+#[derive(Debug, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum ClientEvent {
+    /// The user is typing in a conversation. Send at most every few seconds.
+    Typing { conversation_id: String },
 }
 
 #[derive(Debug, Serialize, TS)]

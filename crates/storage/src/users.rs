@@ -166,6 +166,71 @@ impl Users<'_> {
         }
     }
 
+    /// People to pick from when starting a conversation: accounts the viewer
+    /// follows whose name or username starts with `query`, then anyone whose
+    /// username does. With an empty `query`, the accounts the viewer followed
+    /// most recently. Never the viewer, and nobody either side blocks.
+    pub async fn lookup(
+        &self,
+        viewer: &str,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<UserRecord>, StorageError> {
+        let query = query.trim().trim_start_matches('@');
+        let columns = USER_COLUMNS
+            .split(", ")
+            .map(|c| format!("u.{c}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let not_blocked = "NOT EXISTS (SELECT 1 FROM blocks b \
+             WHERE (b.blocker_id = ?1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = ?1))";
+        // Display names match at the start of any word; LIKE ignores ASCII case.
+        let escaped = query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let followed_sql = format!(
+            "SELECT {columns} FROM follows f JOIN users u ON u.id = f.followee_id \
+             WHERE f.follower_id = ?1 AND {not_blocked} AND (?2 = '' \
+                OR u.username LIKE ?3 ESCAPE '\\' OR u.display_name LIKE ?3 ESCAPE '\\' \
+                OR u.display_name LIKE ?4 ESCAPE '\\') \
+             ORDER BY f.created_at DESC LIMIT ?5"
+        );
+        let mut found: Vec<UserRecord> = sqlx::query_as(&followed_sql)
+            .bind(viewer)
+            .bind(query)
+            .bind(format!("{escaped}%"))
+            .bind(format!("% {escaped}%"))
+            .bind(limit)
+            .fetch_all(self.db.read())
+            .await?;
+        if query.is_empty() || found.len() >= limit as usize {
+            return Ok(found);
+        }
+        // A range on the NOCASE username index: everything starting with `query`.
+        let prefix_sql = format!(
+            "SELECT {columns} FROM users u \
+             WHERE u.username >= ?2 AND u.username < ?3 AND u.id <> ?1 AND {not_blocked} \
+             ORDER BY u.username LIMIT ?4"
+        );
+        let more: Vec<UserRecord> = sqlx::query_as(&prefix_sql)
+            .bind(viewer)
+            .bind(query)
+            .bind(format!("{query}\u{10FFFF}"))
+            .bind(limit)
+            .fetch_all(self.db.read())
+            .await?;
+        for user in more {
+            if found.len() >= limit as usize {
+                break;
+            }
+            if !found.iter().any(|f| f.id == user.id) {
+                found.push(user);
+            }
+        }
+        Ok(found)
+    }
+
     pub async fn username_exists(&self, username: &str) -> Result<bool, StorageError> {
         Ok(
             sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM users WHERE username = ?)")

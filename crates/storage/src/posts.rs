@@ -246,7 +246,11 @@ impl Posts<'_> {
         limit: u32,
     ) -> Result<Vec<PostRecord>, StorageError> {
         let sql = format!(
-            "{POST_SELECT} WHERE p.id IN (                 SELECT p2.id FROM follows f JOIN posts p2 ON p2.author_id = f.followee_id                 WHERE f.follower_id = ?1 AND p2.id > ?2 AND p2.reply_to_id IS NULL AND p2.deleted_at IS NULL                 ORDER BY p2.id DESC LIMIT ?3)              AND {VISIBLE} ORDER BY p.id DESC"
+            "{POST_SELECT} WHERE p.id IN ( \
+                SELECT p2.id FROM follows f JOIN posts p2 ON p2.author_id = f.followee_id \
+                WHERE f.follower_id = ?1 AND p2.id > ?2 AND p2.reply_to_id IS NULL AND p2.deleted_at IS NULL \
+                ORDER BY p2.id DESC LIMIT ?3) \
+             AND {VISIBLE} ORDER BY p.id DESC"
         );
         Ok(sqlx::query_as(&sql)
             .bind(viewer)
