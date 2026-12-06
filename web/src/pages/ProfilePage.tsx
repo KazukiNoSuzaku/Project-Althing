@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, Bookmark, CalendarDays, Link2, MapPin } from "lucide-react";
+import { ArrowLeft, Ban, Bookmark, CalendarDays, Link2, Mail, MapPin } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -14,6 +14,7 @@ import { Menu, type MenuItem } from "../components/ui/Menu";
 import { Skeleton } from "../components/ui/Skeleton";
 import { useToast } from "../components/ui/Toaster";
 import { profileQueryKey, useMe } from "../features/auth/session";
+import { messageKeys } from "../features/messages/queries";
 import { applyProfileUpdate, postKeys } from "../features/posts/queries";
 import { EditProfileDialog } from "../features/profile/EditProfileDialog";
 import { FollowButton } from "../features/social/FollowButton";
@@ -77,6 +78,7 @@ export function ProfilePage() {
             ) : (
               <div className="flex items-center gap-2">
                 <ProfileMenu profile={profile} />
+                {!profile.viewer.blocking && !profile.viewer.blocked_by && <MessageButton username={profile.username} />}
                 <FollowButton username={profile.username} viewer={profile.viewer} />
               </div>
             )
@@ -300,5 +302,32 @@ function ProfileHeaderSkeleton() {
         </div>
       </div>
     </section>
+  );
+}
+
+/** Opens your conversation with them (starting one if you've never talked). */
+function MessageButton({ username }: { username: string }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const open = useMutation({
+    mutationFn: () => api.openConversation({ usernames: [username], title: "" }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData(messageKeys.conversation(conversation.id), conversation);
+      navigate(`/messages/${conversation.id}`);
+    },
+    onError: (error) => toast(error instanceof ApiError ? error.message : "Couldn't open messages", "error"),
+  });
+  return (
+    <Button
+      variant="secondary"
+      aria-label={`Message @${username}`}
+      title="Message"
+      className="w-11 px-0"
+      loading={open.isPending}
+      onClick={() => open.mutate()}
+    >
+      <Mail className="size-[18px]" strokeWidth={1.8} />
+    </Button>
   );
 }

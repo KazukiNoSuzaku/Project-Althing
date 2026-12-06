@@ -2,8 +2,29 @@ import { useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/r
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { realtimeUrl, type NewPostView, type PostPage, type ServerEvent } from "../../api/client";
+import {
+  api,
+  realtimeUrl,
+  type ClientEvent,
+  type MessageView,
+  type NewPostView,
+  type PostPage,
+  type ServerEvent,
+} from "../../api/client";
 import { useToast } from "../../components/ui/Toaster";
+import { useMe } from "../auth/session";
+import {
+  cachedConversation,
+  insertMessage,
+  memberById,
+  messageKeys,
+  patchConversations,
+  replaceMessage,
+  resolvePending,
+  setLastRead,
+  setTyping,
+  useInboxCounts,
+} from "../messages/queries";
 import { notificationKeys, useUnreadCount, verb } from "../notifications/queries";
 import { postKeys } from "../posts/queries";
 
@@ -14,7 +35,12 @@ interface Realtime {
   /** Posts from people you follow that arrived since the feed was loaded. */
   newPosts: NewPostView[];
   clearNewPosts: () => void;
+  /** Tells the others in a conversation you're typing (throttled here). */
+  sendTyping: (conversationId: string) => void;
 }
+
+/** Typing is sent at most this often per conversation. */
+const TYPING_EVERY_MS = 3000;
 
 const RealtimeContext = createContext<Realtime | null>(null);
 
@@ -26,7 +52,8 @@ function backoff(attempt: number): number {
 
 /**
  * Keeps one WebSocket open while logged in and applies what it pushes:
- * the unread badge, notification toasts, and the "New posts" pill.
+ * the unread badges, notification and message toasts, the "New posts" pill,
+ * new messages, read receipts, reactions, typing and presence.
  *
  * Reconnects by itself (with backoff, at once when the network or the tab
  * comes back) and sends its last cursor, so posts that arrived while it was
@@ -39,6 +66,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [status, setStatus] = useState<Status>("connecting");
   const [newPosts, setNewPosts] = useState<NewPostView[]>([]);
+  const me = useMe();
+  const socketRef = useRef<WebSocket | null>(null);
+  const typingSentAt = useRef(new Map<string, number>());
 
   const addNewPosts = useCallback(
     (posts: NewPostView[]) => {
@@ -59,9 +89,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     switch (event.type) {
       case "hello":
         queryClient.setQueryData(notificationKeys.unread, event.unread_notifications);
+        queryClient.setQueryData(messageKeys.counts, event.inbox);
         addNewPosts(event.new_posts);
         // Anything else on screen may have changed while we were away.
-        if (reconnected) void queryClient.invalidateQueries({ queryKey: notificationKeys.lists });
+        if (reconnected) {
+          void queryClient.invalidateQueries({ queryKey: notificationKeys.lists });
+          void queryClient.invalidateQueries({ queryKey: messageKeys.all });
+        }
         break;
       case "notification":
         queryClient.setQueryData(notificationKeys.unread, event.unread_notifications);
@@ -76,10 +110,63 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       case "new_post":
         addNewPosts([event.post]);
         break;
+      case "message":
+        queryClient.setQueryData(messageKeys.counts, event.inbox);
+        insertMessage(queryClient, event.message);
+        resolvePending(event.client_id);
+        setTyping(event.message.conversation_id, event.message.sender_id, false);
+        void queryClient.invalidateQueries({ queryKey: messageKeys.lists });
+        if (event.message.sender_id !== me.profile.id) void toastMessage(event.message);
+        break;
+      case "message_updated":
+        replaceMessage(queryClient, event.message);
+        break;
+      case "conversation_updated":
+        void queryClient.invalidateQueries({ queryKey: messageKeys.conversation(event.conversation_id) });
+        void queryClient.invalidateQueries({ queryKey: messageKeys.lists });
+        break;
+      case "read":
+        setLastRead(queryClient, event.conversation_id, event.user_id, event.message_id);
+        break;
+      case "inbox":
+        queryClient.setQueryData(messageKeys.counts, event.inbox);
+        void queryClient.invalidateQueries({ queryKey: messageKeys.lists });
+        break;
+      case "typing":
+        setTyping(event.conversation_id, event.user_id, true);
+        break;
+      case "presence":
+        patchConversations(queryClient, (c) =>
+          c.kind === "direct" && c.members.some((m) => m.user.id === event.user_id)
+            ? {
+                ...c,
+                members: c.members.map((m) =>
+                  m.user.id === event.user_id && m.state === "joined" && c.status === "accepted"
+                    ? { ...m, online: event.online }
+                    : m,
+                ),
+              }
+            : c,
+        );
+        break;
       case "resync":
         void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+        void queryClient.invalidateQueries({ queryKey: messageKeys.all });
         break;
     }
+  };
+
+  /** "Ada: on my way" — unless that chat is open, or it's a request. */
+  const toastMessage = async (message: MessageView) => {
+    const path = `/messages/${message.conversation_id}`;
+    if (location.pathname === path || message.kind !== "text") return;
+    const conversation =
+      cachedConversation(queryClient, message.conversation_id) ??
+      (await api.conversation(message.conversation_id).catch(() => undefined));
+    if (!conversation || conversation.status !== "accepted") return;
+    const sender = memberById(conversation, message.sender_id)?.display_name ?? "New message";
+    const text = message.body.length > 60 ? `${message.body.slice(0, 60)}…` : message.body;
+    toast(`${sender}: ${text}`, "info", { label: "Reply", onClick: () => navigate(path) });
   };
 
   useEffect(() => {
@@ -95,6 +182,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       if (stopped || socket) return;
       const ws = new WebSocket(realtimeUrl(cursor));
       socket = ws;
+      socketRef.current = ws;
       ws.onmessage = (message) => {
         let event: ServerEvent;
         try {
@@ -114,6 +202,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       // An error is always followed by close.
       ws.onclose = () => {
         if (socket === ws) socket = null;
+        if (socketRef.current === ws) socketRef.current = null;
         if (stopped) return;
         setStatus("reconnecting");
         retry = window.setTimeout(connect, backoff(attempt++));
@@ -142,9 +231,19 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   useDocumentTitleBadge();
 
+  const sendTyping = useCallback((conversationId: string) => {
+    const now = Date.now();
+    if (now - (typingSentAt.current.get(conversationId) ?? 0) < TYPING_EVERY_MS) return;
+    const socket = socketRef.current;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    typingSentAt.current.set(conversationId, now);
+    const event: ClientEvent = { type: "typing", conversation_id: conversationId };
+    socket.send(JSON.stringify(event));
+  }, []);
+
   const value = useMemo<Realtime>(
-    () => ({ status, newPosts, clearNewPosts: () => setNewPosts([]) }),
-    [status, newPosts],
+    () => ({ status, newPosts, clearNewPosts: () => setNewPosts([]), sendTyping }),
+    [status, newPosts, sendTyping],
   );
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
 }
@@ -155,9 +254,9 @@ export function useRealtime(): Realtime {
   return value;
 }
 
-/** "(3) Althing" in the tab title while there are unread notifications. */
+/** "(3) Althing" in the tab title while there are unread notifications or messages. */
 function useDocumentTitleBadge() {
-  const unread = useUnreadCount();
+  const unread = useUnreadCount() + useInboxCounts().unread;
   useEffect(() => {
     const base = document.title.replace(/^\(\S+\) /, "");
     document.title = unread > 0 ? `(${unread > 99 ? "99+" : unread}) ${base}` : base;

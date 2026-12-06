@@ -73,9 +73,9 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] UI: notifications page with filter tabs, toasts
 
 ## Phase 5: Messages
-- [ ] Conversations (one-to-one and group), messages, reactions, read receipts
-- [ ] Typing indicators and online status (in memory only)
-- [ ] UI: inbox, chat view with virtualized list, message requests
+- [x] Conversations (one-to-one and group), messages, reactions, read receipts
+- [x] Typing indicators and online status (in memory only)
+- [x] UI: inbox, chat view with virtualized list, message requests
 
 ## Phase 6: Discovery
 - [ ] Tantivy search crate (posts, users, hashtags; autocomplete, typo tolerance)

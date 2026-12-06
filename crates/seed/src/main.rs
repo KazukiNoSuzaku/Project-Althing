@@ -181,6 +181,8 @@ async fn main() -> Result<()> {
     let popularity = Zipf::new(u64::try_from(n)?, 1.05)?;
     let follows_per_user = LogNormal::new(3.0, 0.9)?; // median ≈ 20
     let mut followers = vec![0u32; n];
+    // Who `demo` follows, in a fixed order (their conversations come from here).
+    let mut demo_follows = Vec::new();
     let mut follow_rows = Vec::with_capacity(BATCH);
     let mut total_follows = 0usize;
     for follower in 0..n {
@@ -196,6 +198,9 @@ async fn main() -> Result<()> {
             let target = rank[popularity.sample(&mut rng) as usize - 1] as usize;
             if target != follower && picked.insert(target) {
                 followers[target] += 1;
+                if follower == 0 {
+                    demo_follows.push(target);
+                }
                 let at = user_created[follower].max(user_created[target])
                     + rng.gen_range(0..30 * DAY_MS);
                 follow_rows.push(vec![
@@ -354,6 +359,11 @@ async fn main() -> Result<()> {
         group(usize::try_from(queued)?)
     );
 
+    // ---------------------------------------------------------------- messages
+    let phase = Instant::now();
+    let message_count = seed_messages(&db, &mut rng, &user_ids, &demo_follows, now).await?;
+    report("messages", message_count, phase.elapsed());
+
     let phase = Instant::now();
     db.execute_on_writer("ANALYZE").await?;
     println!("{:>12} ANALYZE in {:.1?}", "", phase.elapsed());
@@ -427,6 +437,219 @@ const DEMO_EVENTS: [&str; 4] = [
      WHERE (SELECT id FROM users WHERE username = 'demo') IN (parent.author_id, quoted.author_id) \
      ORDER BY p.created_at DESC LIMIT 300",
 ];
+
+/// Conversations for `demo`: one-to-one chats with people they follow (one
+/// of them long, to show the virtualized chat), a few message requests from
+/// strangers, and two groups. Returns how many messages were written.
+async fn seed_messages(
+    db: &Db,
+    rng: &mut StdRng,
+    user_ids: &[String],
+    demo_follows: &[usize],
+    now: i64,
+) -> Result<usize> {
+    const DIRECT: usize = 16;
+    const REQUESTS: usize = 3;
+    const HOUR_MS: i64 = 60 * 60 * 1000;
+    let demo = &user_ids[0];
+    let followed: HashSet<usize> = demo_follows.iter().copied().collect();
+    let strangers: Vec<usize> = (1..user_ids.len())
+        .filter(|user| !followed.contains(user))
+        .collect();
+
+    // (members, title, demo's status), most recently active first.
+    let mut plans: Vec<(Vec<usize>, Option<&str>, &str)> = Vec::new();
+    for (index, &friend) in demo_follows.iter().take(DIRECT).enumerate() {
+        plans.push((vec![0, friend], None, "accepted"));
+        if index == 1 || index == 6 {
+            let start = DIRECT + plans.len() * 2;
+            let members: Vec<usize> = std::iter::once(0)
+                .chain(demo_follows.iter().skip(start).take(4).copied())
+                .collect();
+            let title = text::GROUP_TITLES.choose(rng).copied();
+            plans.push((members, title, "accepted"));
+        }
+    }
+    for &stranger in strangers.choose_multiple(rng, REQUESTS) {
+        plans.insert(
+            rng.gen_range(0..plans.len()),
+            (vec![0, stranger], None, "request"),
+        );
+    }
+
+    let (mut conversations, mut members, mut messages, mut reactions) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut end = now - rng.gen_range(2 * 60_000..20 * 60_000);
+    let mut accepted_seen = 0;
+    for (people, title, demo_status) in plans {
+        // The three most recent chats end with a few messages demo hasn't read.
+        let unread = if demo_status == "accepted" && accepted_seen < 3 {
+            rng.gen_range(1..=3)
+        } else {
+            0
+        };
+        let long = demo_status == "accepted" && accepted_seen == 2;
+        if demo_status == "accepted" {
+            accepted_seen += 1;
+        }
+        let group = title.is_some() || people.len() > 2;
+        let count = match (long, demo_status) {
+            (true, _) => 600,
+            (_, "request") => rng.gen_range(1..=2),
+            _ => rng.gen_range(6..=45),
+        };
+        let span = rng
+            .gen_range(2 * DAY_MS..30 * DAY_MS)
+            .min(count as i64 * 6 * HOUR_MS);
+        let start = end - span;
+        let latest = end - count as i64;
+        let mut times: Vec<i64> = (0..count).map(|_| rng.gen_range(start..latest)).collect();
+        times.sort_unstable();
+        // The last message lands at `end`, so the inbox order is as planned.
+        if let Some(last) = times.last_mut() {
+            *last = latest;
+        }
+        let conversation = ulid_at(rng, start - 60_000);
+        let creator = if demo_status == "request" {
+            people[1]
+        } else {
+            people[0]
+        };
+
+        let mut ids = Vec::with_capacity(count + 1);
+        if let Some(title) = title {
+            let id = ulid_at(rng, start - 30_000);
+            messages.push(vec![
+                SqlValue::from(id.clone()),
+                conversation.clone().into(),
+                user_ids[creator].clone().into(),
+                "system".into(),
+                format!("created the group “{title}”").into(),
+                (start - 30_000).into(),
+            ]);
+            ids.push((id, creator));
+        }
+        // Senders take turns in bursts; requests are all from the stranger.
+        let mut sender = if demo_status == "request" {
+            1
+        } else {
+            rng.gen_range(0..people.len())
+        };
+        for (i, at) in times.iter().enumerate() {
+            let at = at + i as i64; // strictly increasing
+            if i + unread >= count {
+                sender = rng.gen_range(1..people.len());
+            } else if demo_status != "request" && rng.gen_bool(0.45) {
+                sender = (sender + rng.gen_range(1..people.len())) % people.len();
+            }
+            let id = ulid_at(rng, at);
+            let body = text::CHAT_LINES.choose(rng).copied().unwrap_or("hi");
+            messages.push(vec![
+                SqlValue::from(id.clone()),
+                conversation.clone().into(),
+                user_ids[people[sender]].clone().into(),
+                "text".into(),
+                body.into(),
+                at.into(),
+            ]);
+            if rng.gen_bool(0.08) && demo_status != "request" {
+                let reactor = people[(sender + 1) % people.len()];
+                reactions.push(vec![
+                    SqlValue::from(id.clone()),
+                    user_ids[reactor].clone().into(),
+                    ["❤️", "😂", "🔥", "👍"]
+                        .choose(rng)
+                        .copied()
+                        .unwrap_or("❤️")
+                        .into(),
+                    (at + 30_000).into(),
+                ]);
+            }
+            ids.push((id, people[sender]));
+        }
+        let last_id = ids.last().map(|(id, _)| id.clone()).unwrap_or_default();
+
+        conversations.push(vec![
+            SqlValue::from(conversation.clone()),
+            if group { "group" } else { "direct" }.into(),
+            (!group)
+                .then(|| althing_domain::message::direct_key(demo, &user_ids[people[1]]))
+                .into(),
+            title.unwrap_or_default().into(),
+            user_ids[creator].clone().into(),
+            (start - 60_000).into(),
+            last_id.clone().into(),
+        ]);
+        for &person in &people {
+            // The newest few chats have something unread for demo.
+            let read = if person == 0 && demo_status == "request" {
+                None
+            } else if person == 0 && unread > 0 {
+                ids.len().checked_sub(unread + 1).map(|i| ids[i].0.clone())
+            } else {
+                Some(last_id.clone())
+            };
+            members.push(vec![
+                SqlValue::from(conversation.clone()),
+                user_ids[person].clone().into(),
+                if person == 0 { demo_status } else { "accepted" }.into(),
+                read.into(),
+                last_id.clone().into(),
+                (start - 60_000).into(),
+            ]);
+        }
+        end -= rng.gen_range(HOUR_MS..30 * HOUR_MS);
+    }
+
+    let total = messages.len();
+    db.bulk_insert(
+        "conversations",
+        &[
+            "id",
+            "kind",
+            "direct_key",
+            "title",
+            "created_by",
+            "created_at",
+            "last_message_id",
+        ],
+        conversations,
+    )
+    .await?;
+    db.bulk_insert(
+        "messages",
+        &[
+            "id",
+            "conversation_id",
+            "sender_id",
+            "kind",
+            "body",
+            "created_at",
+        ],
+        messages,
+    )
+    .await?;
+    db.bulk_insert(
+        "conversation_members",
+        &[
+            "conversation_id",
+            "user_id",
+            "status",
+            "last_read_id",
+            "sort_key",
+            "joined_at",
+        ],
+        members,
+    )
+    .await?;
+    db.bulk_insert(
+        "message_reactions",
+        &["message_id", "user_id", "emoji", "created_at"],
+        reactions,
+    )
+    .await?;
+    Ok(total)
+}
 
 /// A post index skewed towards the most recent ones (log-uniform distance),
 /// the way conversations cluster around new posts.

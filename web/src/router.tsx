@@ -43,6 +43,8 @@ export const router = createBrowserRouter([
       { path: "explore", element: <ExplorePage /> },
       { path: "notifications", element: <NotificationsPage /> },
       { path: "messages", element: <MessagesPage /> },
+      { path: "messages/requests", element: <MessagesPage /> },
+      { path: "messages/:conversationId", element: <MessagesPage /> },
       { path: "bookmarks", element: <BookmarksPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: ":username", element: <ProfilePage /> },

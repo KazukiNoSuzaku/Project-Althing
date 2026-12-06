@@ -1,10 +1,11 @@
 import clsx from "clsx";
 import { LogOut, MoreHorizontal, PenLine, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useMatch } from "react-router";
 
 import { useLogout, useMe } from "../../features/auth/session";
 import { ComposeProvider, useCompose } from "../../features/compose/ComposeProvider";
+import { useInboxCounts } from "../../features/messages/queries";
 import { badgeText, useUnreadCount } from "../../features/notifications/queries";
 import { RealtimeProvider } from "../../features/realtime/RealtimeProvider";
 import { Avatar } from "../ui/Avatar";
@@ -18,6 +19,9 @@ import { RightRail } from "./RightRail";
  *  < 640px   : content, bottom tab bar, square compose button
  *  ≥ 640px   : 72px icon rail + content
  *  ≥ 1280px  : 248px labelled nav + 640px content + 336px rail
+ *
+ * Messages takes the content and rail columns together (inbox beside the
+ * open chat), and on phones an open chat gets the whole screen.
  */
 export function AppShell() {
   return (
@@ -30,6 +34,9 @@ export function AppShell() {
 }
 
 function Shell() {
+  const messages = useMatch({ path: "/messages", end: false });
+  const chat = useMatch("/messages/:conversationId");
+  const inChat = Boolean(chat && chat.params.conversationId !== "requests");
   return (
     <div className="mx-auto flex min-h-dvh max-w-[1224px] justify-center">
       <a
@@ -41,13 +48,19 @@ function Shell() {
 
       <SideNav />
 
-      <main id="main" className="min-h-dvh w-full max-w-[640px] border-line pb-24 sm:border-x sm:pb-0">
+      <main
+        id="main"
+        className={clsx(
+          "min-h-dvh w-full border-line sm:border-x sm:pb-0",
+          messages ? "max-w-[976px] min-w-0 flex-1" : "max-w-[640px] pb-24",
+        )}
+      >
         <Outlet />
       </main>
 
-      <RightRail />
-      <BottomTabBar />
-      <MobileComposeButton />
+      {!messages && <RightRail />}
+      {!inChat && <BottomTabBar />}
+      {!messages && <MobileComposeButton />}
     </div>
   );
 }
@@ -95,10 +108,10 @@ function SideNav() {
                 />
                 <span className="relative">
                   <Icon className="size-[21px]" strokeWidth={isActive ? 2.1 : 1.7} />
-                  {to === "/notifications" && <UnreadBadge className="absolute -top-1.5 left-3 xl:hidden" />}
+                  <NavBadge to={to} className="absolute -top-1.5 left-3 xl:hidden" />
                 </span>
                 <span className="hidden text-[16px] tracking-[-0.01em] xl:inline">{label}</span>
-                {to === "/notifications" && <UnreadBadge className="ml-auto hidden xl:grid" />}
+                <NavBadge to={to} className="ml-auto hidden xl:grid" />
               </>
             )}
           </NavLink>
@@ -198,7 +211,7 @@ function BottomTabBar() {
               {isActive && <span aria-hidden className="absolute inset-x-5 top-0 h-0.5 bg-accent" />}
               <span className="relative">
                 <Icon className="size-[22px]" strokeWidth={isActive ? 2.1 : 1.7} />
-                {to === "/notifications" && <UnreadBadge className="absolute -top-1.5 left-3" />}
+                <NavBadge to={to} className="absolute -top-1.5 left-3" />
               </span>
             </>
           )}
@@ -216,9 +229,22 @@ function BottomTabBar() {
   );
 }
 
-/** Unread notifications: on the bell, or after the label in the wide nav. */
-function UnreadBadge({ className }: { className?: string }) {
-  const unread = useUnreadCount();
+/** Unread counts on Notifications and Messages: on the icon, or after the label in the wide nav. */
+function NavBadge({ to, className }: { to: string; className?: string }) {
+  if (to === "/notifications") return <NotificationsBadge className={className} />;
+  if (to === "/messages") return <MessagesBadge className={className} />;
+  return null;
+}
+
+function NotificationsBadge({ className }: { className?: string }) {
+  return <CountBadge count={useUnreadCount()} className={className} />;
+}
+
+function MessagesBadge({ className }: { className?: string }) {
+  return <CountBadge count={useInboxCounts().unread} className={className} />;
+}
+
+function CountBadge({ count: unread, className }: { count: number; className?: string }) {
   if (unread === 0) return null;
   return (
     <span

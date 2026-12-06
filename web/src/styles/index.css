@@ -27,6 +27,7 @@
   --accent-soft: rgb(238 75 0 / 0.1);
   --like: #ee4b00;
   --repost: #1f8a4c;
+  --online: #1f8a4c;
   --danger: #d92d20;
   --skeleton: #e8e6e1;
   --overlay: rgb(20 20 19 / 0.5);
@@ -49,6 +50,7 @@
   --accent-soft: rgb(255 92 26 / 0.12);
   --like: #ff5c1a;
   --repost: #3fb872;
+  --online: #3fb872;
   --danger: #f2554a;
   --skeleton: #1f1e1d;
   --overlay: rgb(0 0 0 / 0.62);
@@ -71,6 +73,7 @@
   --color-accent-soft: var(--accent-soft);
   --color-like: var(--like);
   --color-repost: var(--repost);
+  --color-online: var(--online);
   --color-danger: var(--danger);
   --color-skeleton: var(--skeleton);
   --color-overlay: var(--overlay);
@@ -119,15 +122,18 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-h1,
-h2,
-h3 {
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
+/* In the base layer, so utilities (`truncate`, `tracking-*`) win over them. */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
 
-p {
-  text-wrap: pretty;
+  p {
+    text-wrap: pretty;
+  }
 }
 
 ::selection {

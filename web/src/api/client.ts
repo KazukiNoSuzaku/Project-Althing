@@ -10,6 +10,17 @@
 
 import type { ApiErrorBody } from "./generated/ApiErrorBody";
 import type { AuthorView } from "./generated/AuthorView";
+import type { ClientEvent } from "./generated/ClientEvent";
+import type { ConversationFolder } from "./generated/ConversationFolder";
+import type { ConversationPage } from "./generated/ConversationPage";
+import type { ConversationView } from "./generated/ConversationView";
+import type { CreateConversationRequest } from "./generated/CreateConversationRequest";
+import type { InboxCounts } from "./generated/InboxCounts";
+import type { MemberView } from "./generated/MemberView";
+import type { MessagePage } from "./generated/MessagePage";
+import type { MessageView } from "./generated/MessageView";
+import type { PeopleResult } from "./generated/PeopleResult";
+import type { ReactionView } from "./generated/ReactionView";
 import type { CurrentUser } from "./generated/CurrentUser";
 import type { FieldError } from "./generated/FieldError";
 import type { HealthResponse } from "./generated/HealthResponse";
@@ -43,7 +54,16 @@ import type { UsernameAvailability } from "./generated/UsernameAvailability";
 
 export type {
   AuthorView,
+  ClientEvent,
+  ConversationFolder,
+  ConversationPage,
+  ConversationView,
   CurrentUser,
+  InboxCounts,
+  MemberView,
+  MessagePage,
+  MessageView,
+  ReactionView,
   DraftPost,
   EngagementView,
   FeedItem,
@@ -189,6 +209,32 @@ export const api = {
     request<NotificationPage>("GET", `/notifications${pageQuery(cursor, { filter })}`),
   unreadCount: () => request<UnreadCount>("GET", "/notifications/unread-count"),
   markNotificationsRead: () => request<UnreadCount>("POST", "/notifications/read"),
+
+  // messages
+  conversations: (folder: ConversationFolder, cursor?: string | null) =>
+    request<ConversationPage>("GET", `/conversations${pageQuery(cursor, { folder })}`),
+  conversation: (id: string) => request<ConversationView>("GET", `/conversations/${enc(id)}`),
+  openConversation: (body: CreateConversationRequest) => request<ConversationView>("POST", "/conversations", body),
+  renameConversation: (id: string, title: string) =>
+    request<ConversationView>("PATCH", `/conversations/${enc(id)}`, { title }),
+  addMembers: (id: string, usernames: string[]) =>
+    request<ConversationView>("POST", `/conversations/${enc(id)}/members`, { usernames }),
+  leaveConversation: (id: string) => request<void>("POST", `/conversations/${enc(id)}/leave`),
+  acceptConversation: (id: string) => request<ConversationView>("POST", `/conversations/${enc(id)}/accept`),
+  declineConversation: (id: string) => request<void>("POST", `/conversations/${enc(id)}/decline`),
+  markConversationRead: (id: string, messageId: string) =>
+    request<InboxCounts>("POST", `/conversations/${enc(id)}/read`, { message_id: messageId }),
+  messages: (id: string, cursor?: string | null) =>
+    request<MessagePage>("GET", `/conversations/${enc(id)}/messages${pageQuery(cursor)}`),
+  sendMessage: (id: string, body: string, clientId: string) =>
+    request<MessageView>("POST", `/conversations/${enc(id)}/messages`, { body, client_id: clientId }),
+  unsendMessage: (id: string) => request<MessageView>("DELETE", `/messages/${enc(id)}`),
+  reactToMessage: (id: string, emoji: string | null) =>
+    emoji
+      ? request<MessageView>("PUT", `/messages/${enc(id)}/reaction`, { emoji })
+      : request<MessageView>("DELETE", `/messages/${enc(id)}/reaction`),
+  inboxCounts: () => request<InboxCounts>("GET", "/messages/unread-count"),
+  people: (q: string) => request<PeopleResult>("GET", `/people?q=${enc(q)}`),
 };
 
 /** The realtime WebSocket's URL (same origin; `since` resumes after a disconnect). */
