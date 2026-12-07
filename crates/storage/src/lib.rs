@@ -6,6 +6,7 @@
 
 pub mod bulk;
 mod db;
+pub mod discovery;
 pub mod engagement;
 mod error;
 pub mod graph;

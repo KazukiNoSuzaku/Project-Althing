@@ -16,8 +16,8 @@ One Rust binary (Tokio + Axum)
   ├─ SQLite: one writer actor + read-only connection pool
   ├─ Outbox events → background workers (notifications, fan-out, media, expiry)
   ├─ Realtime hub (a broadcast channel per online user; presence)
-  ├─ Tantivy search index (single indexer actor)
-  └─ DuckDB analytics over Parquet snapshots (trending, ranking signals)
+  ├─ Tantivy search index, kept current by following the outbox log
+  └─ DuckDB analytics over Parquet snapshots (trends, who to follow)
 ```
 
 ## Crates
@@ -28,11 +28,12 @@ One Rust binary (Tokio + Axum)
 | `storage` | SQLite connection setup, writer actor, migrations, repositories | `domain` |
 | `media` | Image decoding (format sniffing, size limits, EXIF orientation), cropping, WebP encoding | — |
 | `realtime` | In-memory hub: one broadcast channel per online user, shared by their open tabs; who is online | — |
-| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware, WebSocket endpoint, outbox dispatcher | `domain`, `storage`, `media`, `realtime` |
+| `search` | Tantivy indexes of posts and people; query building (every word, typos, prefixes), ranking, commits that record their outbox position | — |
+| `analytics` | In-memory DuckDB loaded from snapshots, Parquet export and reload, trending hashtags, suggested accounts | — |
+| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware, WebSocket endpoint, outbox dispatcher, search indexer, analytics snapshots | `domain`, `storage`, `media`, `realtime`, `search`, `analytics` |
 | `server` | Configuration, logging, wiring everything together, background jobs, shutdown | all |
 | `wasm` | The `media` crate's decode and crop code compiled to WebAssembly for the browser (without the native WebP encoder) | `media` |
 | `seed` | `althing-seed`: generates a large dataset with a power-law social graph | `api`, `storage` |
-| *(later)* `search`, `analytics` | See [ROADMAP](ROADMAP.md) | |
 
 Dependencies point one way only: `domain` sits at the bottom and depends on nothing.
 
@@ -45,7 +46,7 @@ Dependencies point one way only: `domain` sits at the bottom and depends on noth
 - **IDs** are ULIDs wrapped in newtypes (`UserId`, `PostId` …), stored as `TEXT`. They sort by time, so they double as pagination cursors.
 - **Timestamps** are stored as `INTEGER` milliseconds since the Unix epoch, in UTC.
 - **Tables** are created with `STRICT`; foreign keys are enforced.
-- **Pagination** is keyset (cursor) based everywhere; never `OFFSET`.
+- **Pagination** is keyset (cursor) based everywhere except search results, which are ranked by relevance and so are paged by offset, capped at 500 deep.
 - **Errors**: every API error is returned as `{"error": {"code": "not_found", "message": "..."}}`.
 - **Side effects** (notifications, counters, indexing) go through the `outbox_events` table in the same transaction as the write that caused them.
 
@@ -122,6 +123,66 @@ conversations ── conversation_members (status, last_read_id, sort_key) ─�
   there while messages arrive, unless the reader has scrolled up, in which
   case a pill offers to jump down. Older pages load above without moving
   what's on screen.
+
+## Discovery: search, hashtags, trends
+
+```
+writer transaction ── posts + post_hashtags + hashtags ── outbox_events (seq) ──┐
+                                                                               │
+search indexer: follow the log by seq ──► Tantivy (posts, people) ◄────────────┘
+  commit payload = last seq applied; outbox_cursors['search'] = same, after commit
+
+every 10 min: SQLite ──(keyset pages, DuckDB appender)──► staging tables
+              ──swap in one transaction──► DuckDB ──COPY──► data/analytics/*.parquet
+              trends computed and cached; suggestions queried on demand
+```
+
+- **Hashtags are written with the post.** `post_hashtags (tag, post_id)` is the
+  hashtag's timeline (a range scan of the primary key, newest first) and
+  `hashtags (tag, post_count)` serves autocomplete by prefix range. Deleting a
+  post takes its tags off. The extraction rules live in `domain` and the
+  frontend's `RichText` mirrors them: a tag can't follow a letter, `#` or `&`,
+  and can't be all digits.
+- **The outbox has a log position.** `seq INTEGER PRIMARY KEY AUTOINCREMENT`
+  grows in commit order (there's one writer) and is never reused, unlike
+  timestamps (clocks go backwards) or IDs (not all are ULIDs). The
+  notification dispatcher claims events; the search indexer instead *follows*
+  the log, so the two never compete.
+- **Indexing is at-least-once, and replays are harmless.** For each event the
+  indexer re-reads the row from SQLite and upserts it (or deletes it if it's
+  gone), so applying an event twice writes the same document. Each Tantivy
+  commit stores the last `seq` it covers; after a restart, indexing resumes
+  from there. If the index is missing, damaged or from an older schema, it's
+  rebuilt from SQLite (60k posts and 3k people take about 0.6 s), starting
+  from the log position read *before* the scan, so writes made during the
+  rebuild are replayed afterwards. Processed events are kept until every log
+  consumer is past them (`outbox_cursors`).
+- **Queries are built for a search box.** Every word must match; each word
+  matches exactly (scored highest), with a typo (Levenshtein 1 from 4 letters,
+  2 from 8), or, for the word being typed, as a prefix. Posts use English
+  stemming; names don't. *Top* multiplies BM25 by a recency decay (half
+  weight after about three days); *Latest* sorts by a time fast field. People
+  rank by relevance weighted by follower count, and an exact username wins.
+- **The database has the last word.** Search returns IDs; the posts and
+  profiles are loaded from SQLite with the usual block and deletion checks,
+  so a post deleted a moment ago never shows, even before the index catches
+  up.
+- **Analytics run on a snapshot.** Trends and suggestions scan and aggregate
+  whole tables, which is DuckDB's job rather than SQLite's. Every ten minutes
+  rows are streamed from SQLite in keyset pages through DuckDB's appender
+  into staging tables and swapped in atomically. The snapshot is written as
+  Parquet (also a portable export) and loaded at startup.
+- **Trends are spikes, not volume.** A tag's last 24 hours are compared with
+  its average day over the week before: `(today − usual) / √(usual + 1)`
+  (a Poisson z-score). To trend it needs at least 3 posts from at least 2
+  people and a score of 2 or more; quiet days fill the list with the week's
+  most used tags, marked as not rising.
+- **Who to follow is friends of friends.** Accounts followed by the accounts
+  you follow, each such path weighted `1 / ln(2 + how many they follow)`
+  (Adamic–Adar: a follow from a selective account says more), with the
+  most telling one shown as "Followed by …". Popular accounts fill the
+  rest. Results come from a snapshot, so the API removes anyone followed
+  or blocked since.
 
 ## Authentication and security
 - **Passwords:** Argon2id with the OWASP-recommended parameters, hashed on Tokio's blocking pool. Logging in to an unknown account still runs a full hash, so response timing doesn't reveal which usernames exist.

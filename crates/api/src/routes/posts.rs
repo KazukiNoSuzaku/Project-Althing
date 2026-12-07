@@ -1,6 +1,9 @@
 use althing_domain::{
     ids::{MediaId, PostId},
-    post::{AltText, MAX_IMAGES_PER_POST, MAX_POSTS_PER_THREAD, PostBody, extract_mentions},
+    post::{
+        AltText, MAX_IMAGES_PER_POST, MAX_POSTS_PER_THREAD, PostBody, extract_hashtags,
+        extract_mentions,
+    },
     validation::Validator,
 };
 use althing_media::{MAX_UPLOAD_BYTES, ProcessedImage};
@@ -128,10 +131,12 @@ async fn create_posts(
         }
         if let Some(body) = body {
             let mentions = extract_mentions(body.as_str());
+            let hashtags = extract_hashtags(body.as_str());
             drafts.push(NewPost {
                 body,
                 media,
                 mentions,
+                hashtags,
             });
         }
     }
@@ -275,7 +280,7 @@ async fn latest_feed(
     page(&state, &viewer, Timeline::Latest, &query).await
 }
 
-async fn page(
+pub(super) async fn page(
     state: &AppState,
     viewer: &MaybeAuthUser,
     timeline: Timeline<'_>,

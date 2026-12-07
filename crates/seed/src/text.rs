@@ -98,7 +98,16 @@ const TAGS: &[&str] = &[
     "coffee",
     "typography",
     "buildinpublic",
+    "opensource",
+    "productdesign",
+    "databases",
+    "music",
+    "running",
+    "books",
 ];
+
+/// Hashtags that spike in the last day, so the demo has something trending.
+pub const SPIKE_TAGS: &[&str] = &["solareclipse", "rustconf", "launchday"];
 
 /// A short, plausible post. Sometimes mentions `mention` or adds a hashtag.
 pub fn post_body(rng: &mut StdRng, mention: Option<&str>) -> String {

@@ -25,6 +25,7 @@ import { useMe } from "../auth/session";
 import { refreshAfterPostChange } from "../posts/queries";
 import { AltTextDialog } from "./AltTextDialog";
 import { MAX_IMAGES, useImageDrafts, type DraftImage } from "./useImageDrafts";
+import { useMentionAutocomplete } from "./useMentionAutocomplete";
 
 export const MAX_CHARS = 300;
 const MAX_POSTS = 25;
@@ -324,6 +325,7 @@ function Segment({
   const [editingAlt, setEditingAlt] = useState<DraftImage | null>(null);
   const [dragging, setDragging] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const autocomplete = useMentionAutocomplete({ text, setText, textarea });
 
   useEffect(() => onChange(segmentKey, { text, images }), [segmentKey, text, images, onChange]);
 
@@ -381,21 +383,28 @@ function Segment({
 
       <div className={clsx("min-w-0 flex-1", !last && "pb-4")}>
         <div className="flex items-start gap-2">
-          <textarea
-            ref={textarea}
-            value={text}
-            rows={1}
-            onFocus={onActivate}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={onPaste}
-            placeholder={placeholder}
-            aria-label={index === 0 ? "Post text" : `Post ${index + 1} text`}
-            aria-invalid={over || Boolean(error) || undefined}
-            className={clsx(
-              "min-h-10 w-full resize-none bg-transparent py-2 text-[18px] leading-[1.45] outline-none placeholder:text-faint",
-              over && "text-danger",
-            )}
-          />
+          <div className="relative min-w-0 flex-1">
+            <textarea
+              ref={textarea}
+              value={text}
+              rows={1}
+              onFocus={onActivate}
+              onChange={(e) => {
+                setText(e.target.value);
+                autocomplete.syncCaret();
+              }}
+              onPaste={onPaste}
+              placeholder={placeholder}
+              aria-label={index === 0 ? "Post text" : `Post ${index + 1} text`}
+              aria-invalid={over || Boolean(error) || undefined}
+              {...autocomplete.inputProps}
+              className={clsx(
+                "block min-h-10 w-full resize-none bg-transparent py-2 text-[18px] leading-[1.45] outline-none placeholder:text-faint focus-visible:outline-none",
+                over && "text-danger",
+              )}
+            />
+            {autocomplete.popover}
+          </div>
           {onRemove && (
             <button type="button" onClick={onRemove} aria-label="Remove this post" className="icon-btn mt-0.5 size-8 shrink-0 text-muted">
               <X className="size-4" strokeWidth={1.9} />

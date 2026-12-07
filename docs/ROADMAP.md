@@ -78,10 +78,10 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] UI: inbox, chat view with virtualized list, message requests
 
 ## Phase 6: Discovery
-- [ ] Tantivy search crate (posts, users, hashtags; autocomplete, typo tolerance)
-- [ ] Hashtag extraction; @mention and #hashtag autocomplete in the composer
-- [ ] DuckDB analytics crate: Parquet export, trending hashtags, suggested accounts
-- [ ] UI: Explore page, search as you type, trends in the right rail
+- [x] Tantivy search crate (posts, users, hashtags; autocomplete, typo tolerance)
+- [x] Hashtag extraction; @mention and #hashtag autocomplete in the composer
+- [x] DuckDB analytics crate: Parquet export, trending hashtags, suggested accounts
+- [x] UI: Explore page, search as you type, trends in the right rail
 
 ## Phase 7: For You and Stories
 - [ ] Ranking pipeline: gather candidates → score → diversify; interest signals from DuckDB

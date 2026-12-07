@@ -11,7 +11,7 @@ use serde_json::json;
 use sqlx::SqliteConnection;
 
 use crate::{
-    Db, StorageError,
+    Db, StorageError, discovery,
     media::{MEDIA_COLUMNS, MediaRecord},
     outbox,
 };
@@ -87,6 +87,8 @@ pub struct NewPost {
     pub media: Vec<(String, AltText)>,
     /// Lowercase usernames mentioned in the body.
     pub mentions: Vec<String>,
+    /// Lowercase hashtags (without '#') in the body.
+    pub hashtags: Vec<String>,
 }
 
 /// A post with its context, for the post page.
@@ -119,6 +121,8 @@ pub enum Timeline<'a> {
     Following,
     /// Every top-level post, newest first.
     Latest,
+    /// Posts (and replies) carrying a hashtag (lowercase, without '#').
+    Hashtag(&'a str),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -436,6 +440,12 @@ impl Posts<'_> {
                 ),
                 None,
             ),
+            Timeline::Hashtag(tag) => (
+                "SELECT post_id, post_id AS sort_key, NULL AS reposter_id FROM post_hashtags \
+                 WHERE tag = ?4 AND post_id < ?2 ORDER BY post_id DESC LIMIT ?3"
+                    .to_owned(),
+                Some(tag),
+            ),
             Timeline::Latest => (
                 format!(
                     "{OWN_POSTS} WHERE root_id = id AND deleted_at IS NULL AND id < ?2 \
@@ -620,6 +630,8 @@ impl Posts<'_> {
                             .map_err(StorageError::from)?;
                         }
 
+                        discovery::tag_post(conn, id, &post.hashtags, now).await?;
+
                         outbox::record(
                             conn,
                             "post.created",
@@ -689,6 +701,7 @@ impl Posts<'_> {
                         .execute(&mut *conn)
                         .await
                         .map_err(StorageError::from)?;
+                    discovery::untag_post(conn, &id).await?;
                     sqlx::query(
                         "UPDATE posts SET body = '', has_media = 0, quote_of_id = NULL, like_count = 0, \
                          repost_count = 0, deleted_at = ? WHERE id = ?",

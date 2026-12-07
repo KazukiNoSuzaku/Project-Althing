@@ -3,9 +3,11 @@ import { Link } from "react-router";
 
 /**
  * Post text with links, @mentions and #hashtags made clickable. Everything
- * else is rendered as plain text (never as HTML).
+ * else is rendered as plain text (never as HTML). Hashtags follow the
+ * server's rules: not right after a letter, '#' or '&', and not all digits
+ * ("#1" isn't a tag).
  */
-const TOKEN = /(https?:\/\/[^\s<]+)|(?<![\w@.])@([A-Za-z0-9_]{3,20})(?![\w@])|(?<![\w#&])#([\p{L}\p{N}_]{1,64})/gu;
+const TOKEN = /(https?:\/\/[^\s<]+)|(?<![\w@.])@([A-Za-z0-9_]{3,20})(?![\w@])|(?<![\w#&])#(?!\p{N}+(?![\p{L}\p{N}_]))([\p{L}\p{N}_]{1,64})/gu;
 /** Punctuation that ends a sentence is rarely part of the URL. */
 const TRAILING = /[.,!?;:'")\]]+$/;
 

@@ -105,6 +105,15 @@ async fn main() -> Result<()> {
         );
     }
 
+    // The search index and analytics snapshot are derived from the
+    // database; ones left from an earlier database would be wrong.
+    for derived in ["search", "analytics"] {
+        let dir = args.data_dir.join(derived);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+    }
+
     // A large page cache for the writer: the like and repost indexes are
     // written in random key order, which thrashes SQLite's 2 MB default.
     db.execute_on_writer("PRAGMA cache_size = -524288").await?; // 512 MB
@@ -264,7 +273,14 @@ async fn main() -> Result<()> {
         let mention = rng
             .gen_bool(0.05)
             .then(|| usernames[rank[popularity.sample(&mut rng) as usize - 1] as usize].as_str());
-        let body = text::post_body(&mut rng, mention);
+        let mut body = text::post_body(&mut rng, mention);
+        // A burst of posts about a few topics in the last day: trends.
+        if now - created_at < DAY_MS && rng.gen_bool(0.25) {
+            let weights = [6, 3, 2];
+            let pick = rand::distributions::WeightedIndex::new(weights)?.sample(&mut rng);
+            body.push_str(" #");
+            body.push_str(text::SPIKE_TAGS[pick]);
+        }
 
         // Reach grows with audience (sub-linearly), times a long-tailed draw.
         let audience = f64::from(followers[author as usize] + 5);
@@ -363,6 +379,14 @@ async fn main() -> Result<()> {
     let phase = Instant::now();
     let message_count = seed_messages(&db, &mut rng, &user_ids, &demo_follows, now).await?;
     report("messages", message_count, phase.elapsed());
+
+    // ------------------------------------------------------------- hashtags
+    // Posts were bulk-inserted without their hashtags; extract them now
+    // (the server would otherwise do it at its first start).
+    let phase = Instant::now();
+    db.discovery().backfill_hashtags().await?;
+    let tags = db.count("SELECT COUNT(*) FROM post_hashtags").await?;
+    report("hashtag uses", usize::try_from(tags)?, phase.elapsed());
 
     let phase = Instant::now();
     db.execute_on_writer("ANALYZE").await?;

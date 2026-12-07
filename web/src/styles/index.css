@@ -141,11 +141,15 @@ body {
   color: var(--accent-fg);
 }
 
-/* Focus shows at once, in the accent, never animated. */
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  transition: none !important;
+/* Focus shows at once, in the accent, never animated. In the base layer so
+   fields with their own focus style (accent border and ring) can opt out
+   with `focus-visible:outline-none`. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    transition: none !important;
+  }
 }
 
 /* Numbers that sit in columns or change (counts, dates). */

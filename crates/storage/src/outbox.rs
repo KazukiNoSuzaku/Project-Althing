@@ -32,6 +32,8 @@ pub const MAX_ATTEMPTS: i64 = 5;
 /// An event waiting to be processed.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OutboxEvent {
+    /// Position in the log: grows with every event, in commit order.
+    pub seq: i64,
     pub id: String,
     pub kind: String,
     /// JSON object.
@@ -68,13 +70,58 @@ impl Outbox<'_> {
     /// The oldest unprocessed events that haven't failed too often.
     pub async fn pending(&self, limit: u32) -> Result<Vec<OutboxEvent>, StorageError> {
         Ok(sqlx::query_as(
-            "SELECT id, kind, payload, created_at, attempts FROM outbox_events \
-             WHERE processed_at IS NULL AND attempts < ?1 ORDER BY created_at, id LIMIT ?2",
+            "SELECT seq, id, kind, payload, created_at, attempts FROM outbox_events \
+             WHERE processed_at IS NULL AND attempts < ?1 ORDER BY seq LIMIT ?2",
         )
         .bind(MAX_ATTEMPTS)
         .bind(limit)
         .fetch_all(self.db.read())
         .await?)
+    }
+
+    /// Events after log position `after`, oldest first, whether processed or
+    /// not: for consumers that follow the whole log (the search indexer).
+    pub async fn since(&self, after: i64, limit: u32) -> Result<Vec<OutboxEvent>, StorageError> {
+        Ok(sqlx::query_as(
+            "SELECT seq, id, kind, payload, created_at, attempts FROM outbox_events \
+             WHERE seq > ? ORDER BY seq LIMIT ?",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(self.db.read())
+        .await?)
+    }
+
+    /// The newest log position (0 if no event was ever written).
+    pub async fn last_seq(&self) -> Result<i64, StorageError> {
+        Ok(sqlx::query_scalar(
+            "SELECT MAX(COALESCE((SELECT MAX(seq) FROM outbox_events), 0), \
+                        COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'outbox_events'), 0))",
+        )
+        .fetch_one(self.db.read())
+        .await?)
+    }
+
+    /// Records that `consumer` has applied every event up to `seq`. Events
+    /// after the slowest consumer's position are never deleted.
+    pub async fn save_cursor(&self, consumer: &str, seq: i64) -> Result<(), StorageError> {
+        let consumer = consumer.to_owned();
+        self.db
+            .writer()
+            .transaction(move |conn| {
+                Box::pin(async move {
+                    sqlx::query(
+                        "INSERT INTO outbox_cursors (consumer, seq) VALUES (?, ?) \
+                         ON CONFLICT (consumer) DO UPDATE SET seq = excluded.seq",
+                    )
+                    .bind(consumer)
+                    .bind(seq)
+                    .execute(&mut *conn)
+                    .await?;
+                    Ok(())
+                })
+            })
+            .await
     }
 
     /// Records a failed attempt; the event is retried later.
@@ -97,19 +144,21 @@ impl Outbox<'_> {
             .await
     }
 
-    /// Deletes events processed more than `age_ms` ago. Returns how many.
+    /// Deletes events processed more than `age_ms` ago that every log
+    /// consumer has also seen. Returns how many.
     pub async fn delete_processed(&self, age_ms: i64) -> Result<u64, StorageError> {
         self.db
             .writer()
             .transaction(move |conn| {
                 Box::pin(async move {
-                    Ok(
-                        sqlx::query("DELETE FROM outbox_events WHERE processed_at < ?")
-                            .bind(now_ms() - age_ms)
-                            .execute(&mut *conn)
-                            .await?
-                            .rows_affected(),
+                    Ok(sqlx::query(
+                        "DELETE FROM outbox_events WHERE processed_at < ? \
+                             AND seq <= COALESCE((SELECT MIN(seq) FROM outbox_cursors), seq)",
                     )
+                    .bind(now_ms() - age_ms)
+                    .execute(&mut *conn)
+                    .await?
+                    .rows_affected())
                 })
             })
             .await

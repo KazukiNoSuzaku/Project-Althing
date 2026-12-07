@@ -6,7 +6,9 @@ use althing_domain::{
     user::{Bio, DisplayName, Email, Location, Username, Website},
 };
 
-use crate::{Db, StorageError};
+use serde_json::json;
+
+use crate::{Db, StorageError, outbox};
 
 /// A row from `users`.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -117,6 +119,7 @@ impl Users<'_> {
                     .bind(row.updated_at)
                     .execute(&mut *conn)
                     .await?;
+                    outbox::record(conn, "user.created", json!({ "user_id": row.id })).await?;
                     Ok(())
                 })
             })
@@ -255,7 +258,7 @@ impl Users<'_> {
             .writer()
             .transaction(move |conn| {
                 Box::pin(async move {
-                    Ok(sqlx::query_as(&sql)
+                    let user: Option<UserRecord> = sqlx::query_as(&sql)
                         .bind(update.display_name.as_str())
                         .bind(update.bio.as_str())
                         .bind(update.location.as_str())
@@ -263,7 +266,11 @@ impl Users<'_> {
                         .bind(now_ms())
                         .bind(&id)
                         .fetch_optional(&mut *conn)
-                        .await?)
+                        .await?;
+                    if user.is_some() {
+                        outbox::record(conn, "user.updated", json!({ "user_id": id })).await?;
+                    }
+                    Ok(user)
                 })
             })
             .await

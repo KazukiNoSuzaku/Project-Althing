@@ -149,11 +149,23 @@ impl Graph<'_> {
             .writer()
             .transaction(move |conn| {
                 Box::pin(async move {
-                    sqlx::query("DELETE FROM follows WHERE follower_id = ? AND followee_id = ?")
-                        .bind(&follower)
-                        .bind(&followee)
-                        .execute(&mut *conn)
+                    let removed = sqlx::query(
+                        "DELETE FROM follows WHERE follower_id = ? AND followee_id = ?",
+                    )
+                    .bind(&follower)
+                    .bind(&followee)
+                    .execute(&mut *conn)
+                    .await?
+                    .rows_affected()
+                        == 1;
+                    if removed {
+                        outbox::record(
+                            conn,
+                            "follow.deleted",
+                            json!({ "follower_id": follower, "followee_id": followee }),
+                        )
                         .await?;
+                    }
                     Ok(())
                 })
             })
@@ -240,6 +252,39 @@ impl Graph<'_> {
             .bind(limit)
             .fetch_all(self.db.read())
             .await?)
+    }
+
+    /// Accounts by ID with the viewer's relationship, in the order given,
+    /// leaving out missing ones and any with a block either way.
+    /// (`listed_at` is 0.)
+    pub async fn listed(
+        &self,
+        viewer: &str,
+        ids: &[String],
+    ) -> Result<Vec<ListedUser>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT u.id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.location, \
+                    u.website, u.avatar_path, u.banner_path, u.created_at, u.updated_at, \
+                    0 AS listed_at, {RELATIONSHIP_COLUMNS} \
+             FROM users u WHERE u.id IN ({}) \
+               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE \
+                   (b.blocker_id = ?1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = ?1))",
+            crate::posts::placeholders(2, ids.len())
+        );
+        let mut query = sqlx::query_as::<_, ListedUser>(&sql).bind(viewer);
+        for id in ids {
+            query = query.bind(id);
+        }
+        let mut by_id: std::collections::HashMap<String, ListedUser> = query
+            .fetch_all(self.db.read())
+            .await?
+            .into_iter()
+            .map(|listed| (listed.user.id.clone(), listed))
+            .collect();
+        Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
     }
 
     /// Which of `candidates` follow `followee`. Used to reach only the

@@ -35,7 +35,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Runs until `shutdown` fires (or its sender is dropped).
 pub async fn run(state: AppState, mut shutdown: watch::Receiver<()>) {
-    let committed = state.db().writer().commit_signal();
+    let mut committed = state.db().writer().commit_signal();
     loop {
         match drain(&state).await {
             Ok(0) => {}
@@ -43,7 +43,7 @@ pub async fn run(state: AppState, mut shutdown: watch::Receiver<()>) {
             Err(error) => tracing::warn!(%error, "outbox dispatch failed"),
         }
         tokio::select! {
-            () = committed.notified() => {}
+            Ok(()) = committed.changed() => {}
             () = tokio::time::sleep(POLL_INTERVAL) => {}
             _ = shutdown.changed() => break,
         }

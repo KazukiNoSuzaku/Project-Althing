@@ -43,10 +43,24 @@ async fn main() -> anyhow::Result<()> {
         ApiConfig {
             media_dir: config.media_dir(),
             secure_cookies: config.secure_cookies,
+            search_dir: config.search_dir(),
+            analytics_dir: config.analytics_dir(),
         },
-    );
+    )
+    .context("failed to open the search index or analytics snapshot")?;
     let maintenance = spawn_maintenance(state.clone(), shutdown_rx.clone());
-    let dispatcher = tokio::spawn(althing_api::dispatcher::run(state.clone(), shutdown_rx));
+    let dispatcher = tokio::spawn(althing_api::dispatcher::run(
+        state.clone(),
+        shutdown_rx.clone(),
+    ));
+    let indexer = tokio::spawn(althing_api::discovery::run_indexer(
+        state.clone(),
+        shutdown_rx.clone(),
+    ));
+    let analytics = tokio::spawn(althing_api::discovery::run_analytics(
+        state.clone(),
+        shutdown_rx,
+    ));
     let app = althing_api::app(state, config.web_dir.as_deref());
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
@@ -66,6 +80,8 @@ async fn main() -> anyhow::Result<()> {
     for (name, task) in [
         ("maintenance", maintenance),
         ("outbox dispatcher", dispatcher),
+        ("search indexer", indexer),
+        ("analytics", analytics),
     ] {
         if let Err(error) = task.await {
             tracing::error!(%error, "{name} task failed");

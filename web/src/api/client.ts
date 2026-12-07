@@ -8,7 +8,15 @@
  * `code`, a user-safe `message`, and per-field errors for forms.
  */
 
+import type { AccountSuggestion } from "./generated/AccountSuggestion";
+import type { AccountSuggestionList } from "./generated/AccountSuggestionList";
 import type { ApiErrorBody } from "./generated/ApiErrorBody";
+import type { HashtagList } from "./generated/HashtagList";
+import type { HashtagView } from "./generated/HashtagView";
+import type { SearchResults } from "./generated/SearchResults";
+import type { SearchSuggestions } from "./generated/SearchSuggestions";
+import type { TrendList } from "./generated/TrendList";
+import type { TrendView } from "./generated/TrendView";
 import type { AuthorView } from "./generated/AuthorView";
 import type { ClientEvent } from "./generated/ClientEvent";
 import type { ConversationFolder } from "./generated/ConversationFolder";
@@ -53,7 +61,13 @@ import type { UpdateProfileRequest } from "./generated/UpdateProfileRequest";
 import type { UsernameAvailability } from "./generated/UsernameAvailability";
 
 export type {
+  AccountSuggestion,
   AuthorView,
+  HashtagView,
+  SearchResults,
+  SearchSuggestions,
+  TrendList,
+  TrendView,
   ClientEvent,
   ConversationFolder,
   ConversationPage,
@@ -147,6 +161,7 @@ export type ImageSlot = "avatar" | "banner";
 export type ProfileTab = "posts" | "replies" | "media" | "likes";
 export type Reaction = "like" | "repost" | "bookmark";
 export type FollowListKind = "followers" | "following";
+export type SearchKind = "top" | "latest" | "people";
 
 const enc = encodeURIComponent;
 
@@ -235,6 +250,17 @@ export const api = {
       : request<MessageView>("DELETE", `/messages/${enc(id)}/reaction`),
   inboxCounts: () => request<InboxCounts>("GET", "/messages/unread-count"),
   people: (q: string) => request<PeopleResult>("GET", `/people?q=${enc(q)}`),
+
+  // discovery
+  search: (q: string, kind: SearchKind, cursor?: string | null) =>
+    request<SearchResults>("GET", `/search${pageQuery(cursor, { q, type: kind })}`),
+  searchSuggestions: (q: string) => request<SearchSuggestions>("GET", `/search/suggest?q=${enc(q)}`),
+  hashtags: (prefix: string) => request<HashtagList>("GET", `/hashtags?q=${enc(prefix)}`),
+  hashtag: (tag: string) => request<HashtagView>("GET", `/hashtags/${enc(tag)}`),
+  hashtagPosts: (tag: string, cursor?: string | null) =>
+    request<PostPage>("GET", `/hashtags/${enc(tag)}/posts${pageQuery(cursor)}`),
+  trends: (limit: number) => request<TrendList>("GET", `/trends?limit=${limit}`),
+  suggestedAccounts: (limit: number) => request<AccountSuggestionList>("GET", `/suggestions/accounts?limit=${limit}`),
 };
 
 /** The realtime WebSocket's URL (same origin; `since` resumes after a disconnect). */

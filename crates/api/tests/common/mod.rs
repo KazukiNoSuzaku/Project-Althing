@@ -67,8 +67,11 @@ impl TestApp {
             ApiConfig {
                 media_dir: media_dir.clone(),
                 secure_cookies: false,
+                search_dir: dir.path().join("search"),
+                analytics_dir: dir.path().join("analytics"),
             },
-        );
+        )
+        .expect("open app state");
         Self {
             router: app(state.clone(), None),
             state,
@@ -83,6 +86,21 @@ impl TestApp {
         althing_api::dispatcher::drain(&self.state)
             .await
             .expect("dispatch")
+    }
+
+    /// Brings the search index up to date (the server does this in the
+    /// background).
+    pub async fn index(&self) {
+        althing_api::discovery::sync_search(&self.state)
+            .await
+            .expect("index");
+    }
+
+    /// Takes an analytics snapshot (the server does this every few minutes).
+    pub async fn snapshot(&self) {
+        althing_api::discovery::snapshot(&self.state)
+            .await
+            .expect("snapshot");
     }
 
     /// Serves the app on a real local port (for WebSocket tests). Returns

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/storage", "crates/media", "crates/api", "crates/server", "crates/wasm", "crates/seed", "crates/realtime"]
+members = ["crates/domain", "crates/storage", "crates/media", "crates/api", "crates/server", "crates/wasm", "crates/seed", "crates/realtime", "crates/search", "crates/analytics"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,8 @@ althing-domain = { path = "crates/domain" }
 althing-storage = { path = "crates/storage" }
 althing-api = { path = "crates/api" }
 althing-realtime = { path = "crates/realtime" }
+althing-search = { path = "crates/search" }
+althing-analytics = { path = "crates/analytics" }
 althing-media = { path = "crates/media", default-features = false }
 
 anyhow = "1"

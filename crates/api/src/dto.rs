@@ -5,6 +5,7 @@
 //! backend can't drift apart.
 
 use althing_storage::{
+    discovery::HashtagRecord,
     engagement::Engagement,
     graph::{ListedUser, Relationship},
     media::MediaRecord,
@@ -202,7 +203,7 @@ pub struct ProfilePage {
 // ---------------------------------------------------------------- posts
 
 /// The author shown on a post.
-#[derive(Debug, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 pub struct AuthorView {
     pub id: String,
@@ -872,6 +873,115 @@ pub struct PeopleQuery {
 #[ts(export)]
 pub struct PeopleResult {
     pub items: Vec<AuthorView>,
+}
+
+// ---------------------------------------------------------------- discovery
+
+/// What `GET /search` looks for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchKind {
+    /// Posts by relevance, newer ones favoured.
+    #[default]
+    Top,
+    /// Posts, newest first.
+    Latest,
+    /// Accounts.
+    People,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub q: String,
+    #[serde(default, rename = "type")]
+    pub kind: SearchKind,
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+}
+
+/// One page of search results: `posts` for Top and Latest, `people` for People.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct SearchResults {
+    pub posts: Vec<PostView>,
+    pub people: Vec<ListedProfile>,
+    /// Pass as `cursor` to get the next page; `null` at the end.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct HashtagView {
+    /// Lowercase, without '#'.
+    pub tag: String,
+    #[ts(type = "number")]
+    pub post_count: i64,
+}
+
+impl From<HashtagRecord> for HashtagView {
+    fn from(record: HashtagRecord) -> Self {
+        Self {
+            tag: record.tag,
+            post_count: record.post_count,
+        }
+    }
+}
+
+/// What the search box suggests while typing.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct SearchSuggestions {
+    pub people: Vec<AuthorView>,
+    pub hashtags: Vec<HashtagView>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct HashtagList {
+    pub items: Vec<HashtagView>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct TrendView {
+    pub tag: String,
+    /// Posts in the last 24 hours.
+    #[ts(type = "number")]
+    pub posts_today: i64,
+    /// Posts carrying it, ever.
+    #[ts(type = "number")]
+    pub post_count: i64,
+    /// Used much more than usual today (otherwise just popular this week).
+    pub rising: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct TrendList {
+    pub items: Vec<TrendView>,
+    /// When the data was taken (ms since the Unix epoch); `null` before the
+    /// first snapshot.
+    #[ts(type = "number | null")]
+    pub as_of: Option<i64>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct AccountSuggestion {
+    pub profile: PublicProfile,
+    pub viewer: RelationshipView,
+    /// How many accounts you follow follow them.
+    #[ts(type = "number")]
+    pub mutuals: i64,
+    /// One of them, for "Followed by …".
+    pub followed_by: Option<AuthorView>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct AccountSuggestionList {
+    pub items: Vec<AccountSuggestion>,
 }
 
 // ---------------------------------------------------------------- realtime

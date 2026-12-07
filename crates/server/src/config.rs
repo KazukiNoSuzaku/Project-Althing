@@ -54,6 +54,14 @@ impl Config {
     pub fn media_dir(&self) -> PathBuf {
         self.data_dir.join("media")
     }
+
+    pub fn search_dir(&self) -> PathBuf {
+        self.data_dir.join("search")
+    }
+
+    pub fn analytics_dir(&self) -> PathBuf {
+        self.data_dir.join("analytics")
+    }
 }
 
 fn env_or(key: &str, default: &str) -> String {

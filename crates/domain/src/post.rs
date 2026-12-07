@@ -8,6 +8,10 @@ pub const MAX_IMAGES_PER_POST: usize = 4;
 pub const MAX_POSTS_PER_THREAD: usize = 25;
 /// Mentions beyond this many are kept as text but not linked or notified.
 pub const MAX_MENTIONS_PER_POST: usize = 10;
+/// Hashtags beyond this many are kept as text but not indexed.
+pub const MAX_HASHTAGS_PER_POST: usize = 10;
+/// The longest hashtag, in characters (after the `#`).
+pub const MAX_HASHTAG_CHARS: usize = 64;
 
 /// The text of a post: at most 300 characters and 25 lines, trimmed.
 /// It may be empty, but only when the post has images (checked by
@@ -146,6 +150,48 @@ pub fn extract_mentions(text: &str) -> Vec<String> {
     found
 }
 
+/// The hashtags in `text` (`#rust`, `#café`, `#web_dev`), lowercased,
+/// without the `#`, deduplicated, in order, at most [`MAX_HASHTAGS_PER_POST`].
+///
+/// Matches the frontend's rule: a tag starts the text or follows a character
+/// that isn't a letter, digit, `_`, `#` or `&` (so `C#` and `&#39;` aren't
+/// tags), runs over letters, digits and `_`, and isn't only digits (`#1`).
+#[must_use]
+pub fn extract_hashtags(text: &str) -> Vec<String> {
+    let is_tag_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found: Vec<String> = Vec::new();
+    let mut previous: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let starts_tag =
+            c == '#' && previous.is_none_or(|p| !is_tag_char(p) && p != '#' && p != '&');
+        previous = Some(c);
+        if !starts_tag {
+            continue;
+        }
+        let mut tag = String::new();
+        while let Some(&next) = chars.peek() {
+            if !is_tag_char(next) {
+                break;
+            }
+            tag.push(next);
+            previous = Some(next);
+            chars.next();
+        }
+        let length = tag.chars().count();
+        if (1..=MAX_HASHTAG_CHARS).contains(&length) && !tag.chars().all(|c| c.is_ascii_digit()) {
+            let tag = tag.to_lowercase();
+            if !found.contains(&tag) {
+                found.push(tag);
+                if found.len() == MAX_HASHTAGS_PER_POST {
+                    break;
+                }
+            }
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +212,23 @@ mod tests {
     fn body_limit_counts_characters_not_bytes() {
         assert!(PostBody::parse(&"é".repeat(300), false).is_ok());
         assert!(PostBody::parse(&"a".repeat(301), false).is_err());
+    }
+
+    #[test]
+    fn finds_hashtags() {
+        assert_eq!(
+            extract_hashtags("Learning #Rust and #rust, #web_dev. #café!"),
+            vec!["rust", "web_dev", "café"]
+        );
+    }
+
+    #[test]
+    fn ignores_things_that_arent_hashtags() {
+        assert!(extract_hashtags("C# and a&#39;b and #1 and # alone and ##").is_empty());
+        assert_eq!(extract_hashtags("(#sqlite)"), vec!["sqlite"]);
+        assert_eq!(extract_hashtags("#2024goals"), vec!["2024goals"]);
+        let many: String = (0..20).map(|i| format!("#tag{i} ")).collect();
+        assert_eq!(extract_hashtags(&many).len(), MAX_HASHTAGS_PER_POST);
     }
 
     #[test]

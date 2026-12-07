@@ -1,4 +1,5 @@
 mod auth;
+mod discovery;
 mod health;
 mod messages;
 mod notifications;
@@ -25,6 +26,7 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(posts::router())
         .merge(notifications::router())
         .merge(messages::router())
+        .merge(discovery::router())
         .merge(realtime::router())
 }
 

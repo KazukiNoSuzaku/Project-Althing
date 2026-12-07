@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod csrf;
+pub mod discovery;
 pub mod dispatcher;
 mod dto;
 mod error;
