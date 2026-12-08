@@ -1,0 +1,21 @@
+[package]
+name = "althing-unfurl"
+description = "Link previews for Althing: an SSRF-safe HTTP fetcher and an Open Graph / meta tag reader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset", "gzip", "http2"] }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url = "2.5"
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

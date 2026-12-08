@@ -20,6 +20,7 @@ export function Menu({
   trigger,
   triggerClassName = "icon-btn size-9 text-muted hover:text-fg",
   align = "end",
+  side = "bottom",
 }: {
   label: string;
   items: MenuItem[];
@@ -28,6 +29,8 @@ export function Menu({
   trigger?: ReactNode;
   triggerClassName?: string;
   align?: "start" | "end";
+  /** Open upward, e.g. from a toolbar at the bottom of a scrolling dialog. */
+  side?: "top" | "bottom";
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -46,7 +49,10 @@ export function Menu({
   }, [open]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && open) {
+      // Close only the menu: preventDefault keeps a surrounding <dialog>
+      // from treating the same Escape as its own close request.
+      event.preventDefault();
       event.stopPropagation();
       setOpen(false);
       button.current?.focus();
@@ -79,7 +85,8 @@ export function Menu({
           id={menuId}
           role="menu"
           className={clsx(
-            "enter absolute top-full z-30 mt-1 w-60 rounded-lg border border-line bg-elevated p-1",
+            "enter absolute z-30 w-60 rounded-lg border border-line bg-elevated p-1",
+            side === "top" ? "bottom-full mb-1" : "top-full mt-1",
             align === "end" ? "right-0" : "left-0",
           )}
         >

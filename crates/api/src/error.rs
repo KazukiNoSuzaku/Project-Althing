@@ -33,6 +33,10 @@ pub enum ApiError {
     #[error("You don't have permission to do that.")]
     Forbidden,
 
+    /// Forbidden, with a reason worth showing.
+    #[error("{0}")]
+    NotAllowed(String),
+
     #[error("This request was blocked for your security. Refresh the page and try again.")]
     CsrfRejected,
 
@@ -48,8 +52,8 @@ pub enum ApiError {
     #[error("{0}")]
     InvalidImage(String),
 
-    #[error("You're doing that too often. Try again in a moment.")]
-    RateLimited,
+    #[error("{}", rate_limit_message(*retry_after))]
+    RateLimited { retry_after: std::time::Duration },
 
     #[error("Something went wrong on our side. Please try again.")]
     Storage(#[from] StorageError),
@@ -74,11 +78,11 @@ impl ApiError {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::Validation(_) | Self::InvalidImage(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::InvalidCredentials | Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::CsrfRejected => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::NotAllowed(_) | Self::CsrfRejected => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Storage(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -89,13 +93,13 @@ impl ApiError {
             Self::Validation(_) => "validation",
             Self::InvalidCredentials => "invalid_credentials",
             Self::Unauthorized => "unauthorized",
-            Self::Forbidden => "forbidden",
+            Self::Forbidden | Self::NotAllowed(_) => "forbidden",
             Self::CsrfRejected => "csrf",
             Self::NotFound(_) => "not_found",
             Self::Conflict(_) => "conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::InvalidImage(_) => "invalid_image",
-            Self::RateLimited => "rate_limited",
+            Self::RateLimited { .. } => "rate_limited",
             Self::Storage(_) | Self::Internal(_) => "internal",
         }
     }
@@ -128,8 +132,27 @@ impl IntoResponse for ApiError {
             },
         };
 
-        (self.status(), Json(body)).into_response()
+        let mut response = (self.status(), Json(body)).into_response();
+        if let Self::RateLimited { retry_after } = &self {
+            // Whole seconds, rounded up (0 would invite an instant retry).
+            let seconds = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, seconds.max(1).into());
+        }
+        response
     }
+}
+
+fn rate_limit_message(retry_after: std::time::Duration) -> String {
+    let seconds = retry_after.as_secs().max(1);
+    let wait = if seconds < 60 {
+        format!("{seconds} second{}", if seconds == 1 { "" } else { "s" })
+    } else {
+        let minutes = seconds.div_ceil(60);
+        format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+    };
+    format!("You're doing that too often. Try again in {wait}.")
 }
 
 impl From<JsonRejection> for ApiError {

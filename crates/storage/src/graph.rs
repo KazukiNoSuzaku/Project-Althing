@@ -16,6 +16,8 @@ pub struct Relationship {
     pub blocking: bool,
     /// They block the viewer.
     pub blocked_by: bool,
+    /// The viewer mutes them (only the viewer can know).
+    pub muting: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, sqlx::FromRow)]
@@ -68,7 +70,8 @@ const RELATIONSHIP_COLUMNS: &str = "\
     EXISTS (SELECT 1 FROM follows WHERE follower_id = ?1 AND followee_id = u.id) AS following, \
     EXISTS (SELECT 1 FROM follows WHERE follower_id = u.id AND followee_id = ?1) AS followed_by, \
     EXISTS (SELECT 1 FROM blocks WHERE blocker_id = ?1 AND blocked_id = u.id) AS blocking, \
-    EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = ?1) AS blocked_by";
+    EXISTS (SELECT 1 FROM blocks WHERE blocker_id = u.id AND blocked_id = ?1) AS blocked_by, \
+    EXISTS (SELECT 1 FROM mutes WHERE muter_id = ?1 AND muted_id = u.id) AS muting";
 
 impl Graph<'_> {
     pub async fn relationship(
@@ -201,6 +204,71 @@ impl Graph<'_> {
             .await
     }
 
+    /// Mutes `muted` for `muter`. Unlike a block, nothing changes for them:
+    /// follows stay, and they can still see and reply to `muter`.
+    pub async fn mute(&self, muter: &str, muted: &str) -> Result<(), StorageError> {
+        let (muter, muted) = (muter.to_owned(), muted.to_owned());
+        self.db
+            .writer()
+            .transaction(move |conn| {
+                Box::pin(async move {
+                    sqlx::query(
+                        "INSERT OR IGNORE INTO mutes (muter_id, muted_id, created_at) VALUES (?, ?, ?)",
+                    )
+                    .bind(&muter)
+                    .bind(&muted)
+                    .bind(now_ms())
+                    .execute(&mut *conn)
+                    .await?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    pub async fn unmute(&self, muter: &str, muted: &str) -> Result<(), StorageError> {
+        let (muter, muted) = (muter.to_owned(), muted.to_owned());
+        self.db
+            .writer()
+            .transaction(move |conn| {
+                Box::pin(async move {
+                    sqlx::query("DELETE FROM mutes WHERE muter_id = ? AND muted_id = ?")
+                        .bind(&muter)
+                        .bind(&muted)
+                        .execute(&mut *conn)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    /// Accounts `viewer` mutes, most recently muted first. `before` is the
+    /// previous page's last `(listed_at, user id)`.
+    pub async fn muted(
+        &self,
+        viewer: &str,
+        before: Option<(i64, String)>,
+        limit: u32,
+    ) -> Result<Vec<ListedUser>, StorageError> {
+        let sql = format!(
+            "SELECT u.id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.location, \
+                    u.website, u.avatar_path, u.banner_path, u.created_at, u.updated_at, \
+                    m.created_at AS listed_at, {RELATIONSHIP_COLUMNS} \
+             FROM mutes m JOIN users u ON u.id = m.muted_id \
+             WHERE m.muter_id = ?1 AND (m.created_at, u.id) < (?2, ?3) \
+             ORDER BY m.created_at DESC, u.id DESC LIMIT ?4"
+        );
+        let (cursor_time, cursor_id) = before.unwrap_or((i64::MAX, "~".to_owned()));
+        Ok(sqlx::query_as(&sql)
+            .bind(viewer)
+            .bind(cursor_time)
+            .bind(cursor_id)
+            .bind(limit)
+            .fetch_all(self.db.read())
+            .await?)
+    }
+
     pub async fn unblock(&self, blocker: &str, blocked: &str) -> Result<(), StorageError> {
         let (blocker, blocked) = (blocker.to_owned(), blocked.to_owned());
         self.db
@@ -298,7 +366,8 @@ impl Graph<'_> {
         // SQLite allows 32,766 parameters; stay well below.
         for chunk in candidates.chunks(500) {
             let sql = format!(
-                "SELECT follower_id FROM follows WHERE followee_id = ?1 AND follower_id IN ({})",
+                "SELECT follower_id FROM follows WHERE followee_id = ?1 AND follower_id IN ({}) \
+                 AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.muter_id = follower_id AND m.muted_id = ?1)",
                 crate::posts::placeholders(2, chunk.len())
             );
             let mut query = sqlx::query_scalar::<_, String>(&sql).bind(followee);

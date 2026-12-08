@@ -127,6 +127,10 @@ define_id!(
     EventId
 );
 define_id!(
+    /// A report of a post or account.
+    ReportId
+);
+define_id!(
     /// A like, repost or bookmark (its sort key in "newest first" lists).
     ReactionId
 );

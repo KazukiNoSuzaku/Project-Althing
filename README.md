@@ -38,7 +38,12 @@ Open http://localhost:5173.
 cargo run --release -p althing-server
 ```
 
-Open http://localhost:8080. The Rust server serves the built UI.
+Open http://localhost:8080. The Rust server serves the built UI, which can be
+installed as an app (PWA) and keeps working offline: the last feeds you saw are
+readable, and posts written offline are sent when you reconnect.
+
+Behind a reverse proxy, set `ALTHING_TRUST_PROXY=true` so rate limits see the
+client's address (from `X-Forwarded-For`) instead of the proxy's.
 
 ## Load a large demo dataset
 
@@ -87,6 +92,7 @@ crates/realtime  in-memory hub: a broadcast channel per online user (presence)
 crates/search    Tantivy search: posts and people, typo-tolerant, as you type
 crates/analytics DuckDB analytics: Parquet snapshots, trending hashtags, who to follow
 crates/ranking   For You ranking: score, diversify (pure, benchmarked)
+crates/unfurl    link previews: SSRF-safe fetcher, Open Graph reader
 crates/api       Axum routes, auth and sessions, middleware, error mapping,
                  WebSocket endpoint, outbox dispatcher, search indexer
 crates/wasm      Rust compiled to WebAssembly: image preparation in the browser

@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Bookmark, Hash, Heart, Link2, MessageCircle, PenLine, Repeat2, Share, Sparkles, Trash2 } from "lucide-react";
+import { Bookmark, Flag, Hash, Heart, Link2, MessageCircle, PenLine, Repeat2, Share, Sparkles, Trash2, VolumeX } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -7,12 +7,15 @@ import { postPath, type FeedReason, type PostView, type RepostedBy } from "../..
 import { useMe } from "../../features/auth/session";
 import { useCompose } from "../../features/compose/ComposeProvider";
 import { useReaction } from "../../features/posts/engagement";
+import { ReportDialog } from "../../features/safety/ReportDialog";
+import { useMute } from "../../features/safety/queries";
 import { copyPostLink, useDeletePost } from "../../features/posts/queries";
 import { compactNumber, fullTimestamp, shortAge } from "../../lib/time";
 import { Avatar } from "../ui/Avatar";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { useToast } from "../ui/Toaster";
+import { LinkCard } from "./LinkCard";
 import { MediaGrid } from "./MediaGrid";
 import { QuoteCard, QuoteUnavailable } from "./QuoteCard";
 import { RichText } from "./RichText";
@@ -41,14 +44,30 @@ export function PostCard({ post, repostedBy, reason, connectTop, connectBottom, 
   function open(event: MouseEvent) {
     if ((event.target as HTMLElement).closest("a, button, dialog, [role=link], [role=menu]")) return;
     if (window.getSelection()?.toString()) return; // they were selecting text
-    navigate(postPath(post));
+    openPost(event.currentTarget as HTMLElement);
+  }
+
+  /** Opens the post page; the card morphs into the focal post where supported. */
+  function openPost(card: HTMLElement) {
+    if ("startViewTransition" in document) {
+      // Names must be unique: take it from the post page's current focal post.
+      document.querySelectorAll<HTMLElement>("[data-post]").forEach((el) => (el.style.viewTransitionName = ""));
+      card.style.viewTransitionName = "focal-post";
+    }
+    navigate(postPath(post), { viewTransition: true });
   }
 
   return (
     <article
       onClick={open}
+      data-post={post.id}
+      tabIndex={-1}
+      aria-label={`Post by ${post.author.display_name}`}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target === event.currentTarget) openPost(event.currentTarget);
+      }}
       className={clsx(
-        "relative cursor-pointer px-4 pt-3 transition-colors duration-150 hover:bg-surface/60 sm:px-6",
+        "relative cursor-pointer px-4 pt-3 transition-colors duration-150 outline-none hover:bg-surface/60 focus-visible:bg-surface/60 focus-visible:shadow-[inset_2px_0_0_var(--accent)] sm:px-6",
         !connectBottom && "border-b border-line",
       )}
     >
@@ -76,7 +95,7 @@ export function PostCard({ post, repostedBy, reason, connectTop, connectBottom, 
           {post.reply_to_username && !hideReplyContext && (
             <p className="text-[14px] text-muted">
               Replying to{" "}
-              <Link to={`/${post.reply_to_username}`} className="text-accent-ink hover:underline underline-offset-4">
+              <Link to={`/${post.reply_to_username}`} className="link">
                 @{post.reply_to_username}
               </Link>
             </p>
@@ -89,6 +108,7 @@ export function PostCard({ post, repostedBy, reason, connectTop, connectBottom, 
               onDoubleTap={() => !post.viewer.liked && react.mutate({ post, reaction: "like", on: true })}
             />
           )}
+          <LinkPreview post={post} className="mt-3" />
           <Quote post={post} className="mt-3" />
           <PostActions post={post} />
         </div>
@@ -124,6 +144,12 @@ function ReasonLine({ reason }: { reason: FeedReason }) {
       Popular on Althing
     </p>
   );
+}
+
+/** The first link's card, unless the post has its own images or a quote. */
+export function LinkPreview({ post, className }: { post: PostView; className?: string }) {
+  if (!post.link_preview || post.media.length > 0 || post.quote_of_id) return null;
+  return <LinkCard preview={post.link_preview} className={className} />;
 }
 
 /** The quoted post, or a notice when it's gone. */
@@ -190,8 +216,15 @@ export function PostActions({ post, large }: { post: PostView; large?: boolean }
   return (
     <div className={clsx("-ml-2 flex max-w-[460px] items-center justify-between text-muted", large ? "py-1.5" : "mt-1")}>
       <Action
-        label={`Reply${post.reply_count ? `, ${post.reply_count}` : ""}`}
+        label={
+          post.can_reply
+            ? `Reply${post.reply_count ? `, ${post.reply_count}` : ""}`
+            : `Replies limited${post.reply_count ? `, ${post.reply_count}` : ""}`
+        }
+        title={post.can_reply ? undefined : replyLimitText(post)}
         count={large ? 0 : post.reply_count}
+        disabled={!post.can_reply}
+        action="reply"
         onClick={() => compose({ replyTo: post })}
         tone="accent"
       >
@@ -225,6 +258,7 @@ export function PostActions({ post, large }: { post: PostView; large?: boolean }
         label={liked ? "Unlike" : "Like"}
         pressed={liked}
         count={large ? 0 : post.like_count}
+        action="like"
         onClick={() => {
           if (!liked) setPopKey((k) => k + 1);
           toggle("like", !liked);
@@ -237,6 +271,7 @@ export function PostActions({ post, large }: { post: PostView; large?: boolean }
       <Action
         label={bookmarked ? "Remove bookmark" : "Bookmark"}
         pressed={bookmarked}
+        action="bookmark"
         onClick={() => toggle("bookmark", !bookmarked)}
         tone="accent"
       >
@@ -254,17 +289,31 @@ export function PostActions({ post, large }: { post: PostView; large?: boolean }
   );
 }
 
+/** Why the viewer can't reply. */
+export function replyLimitText(post: PostView): string {
+  return post.reply_policy === "following"
+    ? `Only people @${post.author.username} follows can reply.`
+    : `Only people @${post.author.username} mentioned can reply.`;
+}
+
 function Action({
   label,
+  title,
   count = 0,
   pressed,
+  disabled,
+  action,
   tone,
   onClick,
   children,
 }: {
   label: string;
+  title?: string;
   count?: number;
   pressed?: boolean;
+  disabled?: boolean;
+  /** For keyboard shortcuts (l, r, b on the focused post). */
+  action?: string;
   tone: "accent" | "like";
   onClick: () => void;
   children: ReactNode;
@@ -275,14 +324,17 @@ function Action({
       type="button"
       aria-label={label}
       aria-pressed={pressed}
+      title={title}
+      disabled={disabled}
+      data-action={action}
       onClick={onClick}
       className={clsx(
-        "group flex h-9 items-center gap-1 pr-2 text-[13px] transition-colors duration-150",
-        tone === "like" ? "hover:text-like" : "hover:text-accent-ink",
+        "group flex h-9 items-center gap-1 pr-2 text-[13px] transition-colors duration-150 disabled:cursor-not-allowed disabled:text-faint",
+        !disabled && (tone === "like" ? "hover:text-like" : "hover:text-accent-ink"),
         pressed && color,
       )}
     >
-      <span className="grid size-9 place-items-center rounded-sm group-hover:bg-accent-soft">{children}</span>
+      <span className="grid size-9 place-items-center rounded-sm group-enabled:group-hover:bg-accent-soft">{children}</span>
       {count > 0 && <span className="font-mono tnum">{compactNumber(count)}</span>}
     </button>
   );
@@ -292,6 +344,8 @@ export function PostMenu({ post, className, onDeleted }: { post: PostView; class
   const me = useMe();
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const mute = useMute(post.author.username);
   const remove = useDeletePost(me.profile.username, () => {
     setConfirming(false);
     onDeleted?.();
@@ -306,6 +360,11 @@ export function PostMenu({ post, className, onDeleted }: { post: PostView; class
   ];
   if (post.author.id === me.profile.id) {
     items.push({ label: "Delete post", icon: Trash2, danger: true, onSelect: () => setConfirming(true) });
+  } else {
+    items.push(
+      { label: `Mute @${post.author.username}`, icon: VolumeX, onSelect: () => mute.mutate(true) },
+      { label: "Report post", icon: Flag, danger: true, onSelect: () => setReporting(true) },
+    );
   }
 
   return (
@@ -320,6 +379,12 @@ export function PostMenu({ post, className, onDeleted }: { post: PostView; class
           busy={remove.isPending}
           onConfirm={() => remove.mutate(post.id)}
           onCancel={() => setConfirming(false)}
+        />
+      )}
+      {reporting && (
+        <ReportDialog
+          target={{ kind: "post", id: post.id, username: post.author.username }}
+          onClose={() => setReporting(false)}
         />
       )}
     </>

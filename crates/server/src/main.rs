@@ -45,9 +45,12 @@ async fn main() -> anyhow::Result<()> {
             secure_cookies: config.secure_cookies,
             search_dir: config.search_dir(),
             analytics_dir: config.analytics_dir(),
+            trust_proxy: config.trust_proxy,
+            rate_limits: althing_api::RateLimits::default(),
+            allow_private_links: false,
         },
     )
-    .context("failed to open the search index or analytics snapshot")?;
+    .context("failed to start: search index, analytics snapshot or HTTP client")?;
     let maintenance = spawn_maintenance(state.clone(), shutdown_rx.clone());
     let dispatcher = tokio::spawn(althing_api::dispatcher::run(
         state.clone(),
@@ -59,8 +62,9 @@ async fn main() -> anyhow::Result<()> {
     ));
     let analytics = tokio::spawn(althing_api::discovery::run_analytics(
         state.clone(),
-        shutdown_rx,
+        shutdown_rx.clone(),
     ));
+    let links = tokio::spawn(althing_api::links::run(state.clone(), shutdown_rx));
     let app = althing_api::app(state, config.web_dir.as_deref());
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)
@@ -68,10 +72,14 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to bind {}", config.bind_addr))?;
     tracing::info!("Althing is listening on http://{}", config.bind_addr);
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("HTTP server error")?;
+    // The peer address feeds per-address rate limits.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("HTTP server error")?;
 
     // Stop background jobs, then let the writer finish its queue. Every
     // `Writer` handle is gone at this point, so the writer actor stops.
@@ -82,6 +90,7 @@ async fn main() -> anyhow::Result<()> {
         ("outbox dispatcher", dispatcher),
         ("search indexer", indexer),
         ("analytics", analytics),
+        ("link previews", links),
     ] {
         if let Err(error) = task.await {
             tracing::error!(%error, "{name} task failed");

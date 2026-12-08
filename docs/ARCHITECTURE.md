@@ -31,7 +31,8 @@ One Rust binary (Tokio + Axum)
 | `search` | Tantivy indexes of posts and people; query building (every word, typos, prefixes), ranking, commits that record their outbox position | — |
 | `analytics` | In-memory DuckDB loaded from snapshots, Parquet export and reload, trending hashtags, suggested accounts | — |
 | `ranking` | The For You ranking pipeline: score candidates, merge duplicates, diversify. Pure: no I/O. | — |
-| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware, WebSocket endpoint, outbox dispatcher, search indexer, analytics snapshots | `domain`, `storage`, `media`, `realtime`, `search`, `analytics`, `ranking` |
+| `unfurl` | Link previews: an SSRF-safe HTTP fetcher and an Open Graph / meta tag reader | — |
+| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware, WebSocket endpoint, outbox dispatcher, search indexer, analytics snapshots | `domain`, `storage`, `media`, `realtime`, `search`, `analytics`, `ranking`, `unfurl` |
 | `server` | Configuration, logging, wiring everything together, background jobs, shutdown | all |
 | `wasm` | The `media` crate's decode and crop code compiled to WebAssembly for the browser (without the native WebP encoder) | `media` |
 | `seed` | `althing-seed`: generates a large dataset with a power-law social graph | `api`, `storage` |
@@ -274,4 +275,34 @@ cursor.
 - **WebSockets:** the handshake must come from the same origin (`Origin` must match `Host`), because the cookie is sent with it and CORS doesn't apply (cross-site WebSocket hijacking). It needs a session, like any other authenticated request.
 - **Uploads:** the file type is detected from the bytes, decoding has dimension and memory limits, and every image is re-encoded to WebP, which strips metadata. Uploaded files are served under `/media` with names that can't collide and long-lived caching.
 - **Validation:** every input is parsed into a domain type (`Username`, `Email`, `Bio` …). All invalid fields are reported together, so a form can highlight each one.
-- *Planned (Phase 8):* rate limiting for login and sign-up.
+- **Rate limits:** in memory, one GCRA cell per key (a single "theoretical arrival time"), so a burst is allowed and then a steady rate. Keys: sign-up per IP; login per IP *and* per account name (spreading a guessing attack across addresses still hits the account limit); posts, stories, messages and link previews per account. IPv6 addresses count per /64, since one host usually owns a whole /64. The client address is the socket's, or with `ALTHING_TRUST_PROXY=true` the right-most `X-Forwarded-For` entry (the one the proxy added; the left-most is whatever the client claimed). Over the limit: `429` with `Retry-After`. Limits reset on restart, which is fine for a single server; several servers would need a shared store.
+- **Link previews (SSRF):** fetching a URL a user typed is a classic server-side request forgery. See *Safety and link previews* below.
+
+## Safety and link previews
+
+**Muting** hides an account without telling them. Mutes are applied in SQL where a query already filters (Following, Latest, hashtag feeds, For You candidates, search, notifications on creation and on listing, the realtime "new posts" push to followers). **Muted words** can't be expressed as an index lookup, so they're checked per page in Rust by a `WordFilter`: the post and the muted phrase are split into the same lowercase word tokens (apostrophes normalised), and a phrase matches a run of whole tokens, so "art" doesn't hide "start". A page may come back shorter than asked; its cursor still moves on.
+
+**Who can reply** (`everyone`, `following`, `mentioned`) is set on the conversation's top post and copied to every reply, so checking a reply needs one row. `can_reply` is computed for the viewer in the same query as the post (a join to the root), and the server enforces it on create (`403`).
+
+**Reports** are one row per reporter and subject (a later report replaces the reason); the reporter isn't shown to anyone reported.
+
+**Publishing is idempotent:** the client sends a `client_id` with each publish; a unique index on `(author_id, client_id)` turns a retry after a lost response into "return the posts made the first time". The web outbox relies on this.
+
+**Link previews** come from the first link in a post (the same rule in Rust and TypeScript). Posting never waits: the post stores `link_url`, and a background worker (woken on publish, plus a periodic sweep) fetches pages into a `link_previews` table shared by every post linking the same URL. Failures are remembered and retried after a day. The `unfurl` crate's fetcher:
+
+- accepts only `http`/`https` on the default ports, without credentials in the URL;
+- resolves names with a resolver that drops every non-public address (loopback, private ranges, link-local including cloud metadata `169.254.169.254`, CGNAT, multicast, IPv4 embedded in IPv6 …), so the address that is checked is the address that is connected to (no DNS-rebinding gap); IP-literal hosts are checked directly;
+- follows at most 3 redirects itself, checking each new URL the same way;
+- caps time (5 s per request), page size (1 MB, of which only the `<head>` is read) and image size (5 MB), and checks content types;
+- never sends cookies and ignores system proxies.
+
+The preview image is downloaded once, decoded with the same limits as uploads and re-encoded to WebP under `/media/previews/`, so readers' browsers never contact the linked site. Tests serve pages from `127.0.0.1` with `allow_private_links`; a test with the real setting checks that loopback, `localhost`, `[::1]` and the metadata address are refused.
+
+## The web app: offline, drafts, undo, keyboard
+
+- **Outbox.** "Post" doesn't call the API directly: it hands the request (with a fresh `client_id`) to an outbox kept in `localStorage`. Each entry waits 5 s so "Undo" can take it back (the text returns to the composer). Offline, entries wait for the connection, across reloads. Network errors, `5xx` and `429` retry with backoff (safe, thanks to `client_id`); any other refusal puts the post back as a draft and says why.
+- **Drafts.** The composer saves text, uploaded images and the reply setting as you type, per account and per target (new post, reply to X, quote of X). Closing the dialog keeps the draft; the toast offers to discard it. (Uploaded images that are never posted are deleted after a day, so a very old draft may need its images added again.)
+- **Service worker** (`web/public/sw.js`, hand-written): pages are network-first with the app shell as the offline fallback; hashed assets and media are cache-first; a short allow-list of API reads (current account, first page of feeds, profiles, posts, notifications) is network-first with the saved copy offline. Writes, the WebSocket and search are never cached. Logging out clears the cached reads.
+- **Keyboard.** `j`/`k` move between posts, `l` like, `r` reply, `b` bookmark, `Enter` open, `n` new post, `/` search, `g` then a letter to navigate, `?` for the list. Shortcuts are off while typing or while a dialog is open.
+- **Accessibility.** axe (WCAG 2.1 AA and best practices) runs against the main screens in both themes with no violations. After navigating, focus moves to the new page's heading. Dialogs open with `openModal`, which focuses the intended element (Cancel in a confirmation, not the destructive button). Escape in a menu inside a dialog closes only the menu.
+- **Motion.** The like heart uses a damped spring (sampled into CSS `linear()`); opening a post from a feed morphs the card into the post page with the View Transitions API. Both are off with `prefers-reduced-motion`.

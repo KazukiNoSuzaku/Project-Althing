@@ -1,6 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ImagePlus, Plus, RotateCw, X } from "lucide-react";
+import { AtSign, Globe, ImagePlus, Plus, RotateCw, UserCheck, X, type LucideIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -12,18 +12,22 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router";
 
-import { ApiError, api, postPath, type PostView } from "../../api/client";
+import { api, type PostView, type ReplyPolicyView } from "../../api/client";
+import { LinkCard } from "../../components/post/LinkCard";
 import { QuoteCard } from "../../components/post/QuoteCard";
 import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
+import { Menu } from "../../components/ui/Menu";
 import { Spinner } from "../../components/ui/Spinner";
 import { charCount } from "../../components/ui/TextField";
 import { useToast } from "../../components/ui/Toaster";
+import { extractFirstLink } from "../../lib/links";
+import { useDebouncedValue } from "../../lib/useDebouncedValue";
 import { useMe } from "../auth/session";
-import { refreshAfterPostChange } from "../posts/queries";
 import { AltTextDialog } from "./AltTextDialog";
+import { draftKey, loadDraft, saveDraft, type Draft } from "./drafts";
+import { newClientId, useOutbox } from "./OutboxProvider";
 import { MAX_IMAGES, useImageDrafts, type DraftImage } from "./useImageDrafts";
 import { useMentionAutocomplete } from "./useMentionAutocomplete";
 
@@ -36,10 +40,19 @@ interface Snapshot {
   images: DraftImage[];
 }
 
+/** What a segment starts with when a saved draft is restored. */
+type Seed = Draft["segments"][number];
+
 const EMPTY: Snapshot = { text: "", images: [] };
 
 let nextSegment = 1;
 const newSegment = () => `seg-${nextSegment++}`;
+
+const REPLY_POLICIES: { id: ReplyPolicyView; label: string; short: string; icon: LucideIcon }[] = [
+  { id: "everyone", label: "Everyone", short: "Everyone can reply", icon: Globe },
+  { id: "following", label: "Accounts you follow", short: "Accounts you follow can reply", icon: UserCheck },
+  { id: "mentioned", label: "Only accounts you mention", short: "Only mentioned accounts can reply", icon: AtSign },
+];
 
 export interface ComposerProps {
   /** The post being replied to. */
@@ -50,7 +63,8 @@ export interface ComposerProps {
   variant?: "page" | "dialog";
   placeholder?: string;
   autoFocus?: boolean;
-  onPosted?: (posts: PostView[]) => void;
+  /** Called once the post is handed to the outbox (it sends after the undo window). */
+  onPosted?: () => void;
   /** Reports whether there's anything that would be lost on close. */
   onDirtyChange?: (dirty: boolean) => void;
 }
@@ -58,22 +72,30 @@ export interface ComposerProps {
 /**
  * Writes a post, a reply, or a thread. Each segment of a thread is its own
  * post (300 characters, up to 4 images); they're published together, in
- * order, in one request.
+ * order, in one request. What's written is saved as a draft as you type,
+ * and "Post" hands it to the outbox, which allows a few seconds to undo
+ * and holds it while offline.
  */
 export function Composer({ replyTo, quote, variant = "page", placeholder, autoFocus, onPosted, onDirtyChange }: ComposerProps) {
   const me = useMe();
   const toast = useToast();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const outbox = useOutbox();
+  const key = draftKey({ replyTo, quote });
 
-  const [segments, setSegments] = useState<string[]>(() => [newSegment()]);
+  // Restore a saved draft once, when the composer opens.
+  const [restored] = useState(() => {
+    const draft = loadDraft(me.profile.id, key);
+    const keys = (draft?.segments ?? [null]).map(() => newSegment());
+    return { draft, keys, seeds: new Map(keys.map((k, i) => [k, draft?.segments[i]])) };
+  });
+  const [segments, setSegments] = useState<string[]>(restored.keys);
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
+  const [replyPolicy, setReplyPolicy] = useState<ReplyPolicyView>(restored.draft?.replyPolicy ?? "everyone");
   const [active, setActive] = useState(0);
-  const [errors, setErrors] = useState<Record<number, string>>({});
   const [focused, setFocused] = useState(false);
   const focusRequest = useRef<string | null>(null);
 
-  const drafts = segments.map((key) => snapshots[key] ?? EMPTY);
+  const drafts = segments.map((k) => snapshots[k] ?? EMPTY);
   const dirty = drafts.some((d) => d.text.trim() !== "" || d.images.length > 0);
   const uploading = drafts.some((d) => d.images.some((i) => i.status === "uploading"));
   const failed = drafts.some((d) => d.images.some((i) => i.status === "failed"));
@@ -84,63 +106,69 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
-  const report = useCallback((key: string, snapshot: Snapshot) => {
-    setSnapshots((current) => ({ ...current, [key]: snapshot }));
+  const report = useCallback((segment: string, snapshot: Snapshot) => {
+    setSnapshots((current) => ({ ...current, [segment]: snapshot }));
   }, []);
 
-  const publish = useMutation({
-    mutationFn: () =>
-      api.createPosts({
-        reply_to: replyTo?.id ?? null,
-        quote_of: quote?.id ?? null,
-        posts: drafts.map((d) => ({
-          body: d.text,
-          media: d.images.flatMap((i) => (i.media ? [{ id: i.media.id, alt: i.alt }] : [])),
-        })),
-      }),
-    onSuccess: ({ posts }) => {
-      refreshAfterPostChange(queryClient, me.profile.username);
-      const first = posts[0];
-      const message = replyTo ? "Reply sent" : quote ? "Quote posted" : posts.length > 1 ? "Thread posted" : "Posted";
-      toast(message, "success", first && !replyTo ? { label: "View", onClick: () => navigate(postPath(first)) } : undefined);
-      // Remount every segment: clears text and images.
-      setSegments([newSegment()]);
-      setSnapshots({});
-      setActive(0);
-      setErrors({});
-      onPosted?.(posts);
-    },
-    onError: (error) => {
-      if (error instanceof ApiError && error.code === "validation") {
-        const byPost: Record<number, string> = {};
-        for (const field of error.fields) {
-          const match = /^posts\.(\d+)\./.exec(field.field);
-          byPost[match ? Number(match[1]) : 0] = field.message;
-        }
-        setErrors(byPost);
-      } else {
-        toast(error instanceof ApiError ? error.message : "Couldn't post. Try again.", "error");
-      }
-    },
+  const toDraft = (): Draft => ({
+    segments: drafts.map((d) => ({
+      text: d.text,
+      images: d.images.flatMap((i) => (i.media && i.status === "ready" ? [{ media: i.media, alt: i.alt }] : [])),
+    })),
+    replyPolicy,
   });
 
-  const canPost = dirty && !invalid && !uploading && !failed && !publish.isPending;
-  const submit = () => canPost && publish.mutate();
+  // Save as you type (small, synchronous, and nothing is lost on close).
+  const ready = segments.every((k) => snapshots[k]);
+  useEffect(() => {
+    if (ready) saveDraft(me.profile.id, key, toDraft());
+    // toDraft reads exactly these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshots, segments, replyPolicy, ready, key, me.profile.id]);
+
+  const canPost = dirty && !invalid && !uploading && !failed;
+
+  function submit() {
+    if (!canPost) return;
+    const draft = toDraft();
+    outbox.send({
+      request: {
+        reply_to: replyTo?.id ?? null,
+        quote_of: quote?.id ?? null,
+        reply_policy: replyTo ? "everyone" : replyPolicy,
+        client_id: newClientId(),
+        posts: draft.segments.map((d) => ({
+          body: d.text,
+          media: d.images.map((i) => ({ id: i.media.id, alt: i.alt })),
+        })),
+      },
+      draft,
+      draftKey: key,
+      replyTo: replyTo ?? null,
+      quote: quote ?? null,
+    });
+    // Remount every segment: clears text and images (and so the saved draft).
+    setSegments([newSegment()]);
+    setSnapshots({});
+    setActive(0);
+    setReplyPolicy("everyone");
+    onPosted?.();
+  }
 
   function addSegment() {
     if (segments.length >= MAX_POSTS) return;
-    const key = newSegment();
-    focusRequest.current = key;
-    setSegments((current) => [...current.slice(0, active + 1), key, ...current.slice(active + 1)]);
+    const segment = newSegment();
+    focusRequest.current = segment;
+    setSegments((current) => [...current.slice(0, active + 1), segment, ...current.slice(active + 1)]);
     setActive(active + 1);
   }
 
   function removeSegment(index: number) {
-    const key = segments[index];
+    const segment = segments[index];
     setSegments((current) => current.filter((_, i) => i !== index));
     setSnapshots((current) => {
       const next = { ...current };
-      if (key) delete next[key];
+      if (segment) delete next[segment];
       return next;
     });
     setActive(Math.max(0, index - 1));
@@ -166,11 +194,12 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
     >
       {replyTo && variant === "dialog" && <ReplyContext post={replyTo} />}
 
-      <div className={clsx("px-4 sm:px-6", variant === "dialog" ? "pt-4" : "pt-4")}>
-        {segments.map((key, index) => (
+      <div className="px-4 pt-4 sm:px-6">
+        {segments.map((segment, index) => (
           <Segment
-            key={key}
-            segmentKey={key}
+            key={segment}
+            segmentKey={segment}
+            seed={restored.seeds.get(segment)}
             index={index}
             last={index === segments.length - 1}
             thread={thread}
@@ -180,13 +209,13 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
                 ? "Add another post"
                 : (placeholder ?? (replyTo ? "Post your reply" : quote ? "Add a comment" : "What's happening?"))
             }
-            autoFocus={(autoFocus && index === 0) || focusRequest.current === key}
-            error={errors[index]}
+            autoFocus={(autoFocus && index === 0) || focusRequest.current === segment}
             onActivate={() => setActive(index)}
             onChange={report}
             onRemove={index > 0 ? () => removeSegment(index) : undefined}
             onReject={(message) => toast(message, "error")}
             me={me.profile}
+            quoting={index === 0 && Boolean(quote)}
             footer={index === 0 && quote ? <QuoteCard post={quote} interactive={false} className="mb-2" /> : undefined}
           />
         ))}
@@ -205,6 +234,7 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
           >
             <Plus className="size-5" strokeWidth={1.9} />
           </button>
+          {!replyTo && <ReplyPolicyPicker value={replyPolicy} onChange={setReplyPolicy} />}
 
           <div className="ml-auto flex items-center gap-4">
             {activeDraft.text.trim() !== "" && (
@@ -219,13 +249,38 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
                 {remaining}
               </span>
             )}
-            <Button size="sm" onClick={submit} disabled={!canPost} loading={publish.isPending}>
+            <Button size="sm" onClick={submit} disabled={!canPost}>
               {replyTo ? "Reply" : thread ? "Post all" : "Post"}
             </Button>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** Who can reply to the conversation this post starts. */
+function ReplyPolicyPicker({ value, onChange }: { value: ReplyPolicyView; onChange: (value: ReplyPolicyView) => void }) {
+  const current = REPLY_POLICIES.find((p) => p.id === value) ?? REPLY_POLICIES[0]!;
+  const Icon = current.icon;
+  return (
+    <Menu
+      label={`Who can reply: ${current.label}`}
+      align="start"
+      side="top"
+      triggerClassName="flex h-9 items-center gap-1.5 rounded-sm px-2 text-[13px] font-medium text-accent-ink hover:bg-accent-soft"
+      trigger={
+        <>
+          <Icon className="size-4" strokeWidth={2} />
+          <span className="hidden sm:inline">{current.short}</span>
+        </>
+      }
+      items={REPLY_POLICIES.map((policy) => ({
+        label: policy.id === value ? `${policy.label} ✓` : policy.label,
+        icon: policy.icon,
+        onSelect: () => onChange(policy.id),
+      }))}
+    />
   );
 }
 
@@ -288,13 +343,16 @@ function ImagePicker({ segmentKey, disabled }: { segmentKey: string; disabled: b
 
 interface SegmentProps {
   segmentKey: string;
+  /** Text and images from a restored draft. */
+  seed?: Seed;
   index: number;
   last: boolean;
   thread: boolean;
   active: boolean;
   placeholder: string;
   autoFocus: boolean;
-  error?: string;
+  /** Quotes a post (shown in `footer`), so no link card. */
+  quoting: boolean;
   me: { username: string; display_name: string; avatar_url: string | null };
   onActivate: () => void;
   onChange: (key: string, snapshot: Snapshot) => void;
@@ -306,13 +364,14 @@ interface SegmentProps {
 
 function Segment({
   segmentKey,
+  seed,
   index,
   last,
   thread,
   active,
   placeholder,
   autoFocus,
-  error,
+  quoting,
   me,
   onActivate,
   onChange,
@@ -320,8 +379,8 @@ function Segment({
   onReject,
   footer,
 }: SegmentProps) {
-  const [text, setText] = useState("");
-  const { images, add, remove, retry, setAlt } = useImageDrafts(onReject);
+  const [text, setText] = useState(seed?.text ?? "");
+  const { images, add, remove, retry, setAlt } = useImageDrafts(onReject, seed?.images);
   const [editingAlt, setEditingAlt] = useState<DraftImage | null>(null);
   const [dragging, setDragging] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -349,6 +408,17 @@ function Segment({
   }, [text]);
 
   const over = charCount(text.trim()) > MAX_CHARS;
+
+  // A card for the first link, as the post will show it (not with images or a quote).
+  const link = useDebouncedValue(extractFirstLink(text), 600);
+  const wantsCard = Boolean(link) && images.length === 0 && !quoting;
+  const card = useQuery({
+    queryKey: ["link-preview", link],
+    queryFn: () => api.linkPreview(link!),
+    enabled: wantsCard,
+    staleTime: Infinity,
+    retry: false,
+  });
 
   function onPaste(event: ClipboardEvent) {
     const files = [...event.clipboardData.files].filter((f) => f.type.startsWith("image/"));
@@ -396,7 +466,7 @@ function Segment({
               onPaste={onPaste}
               placeholder={placeholder}
               aria-label={index === 0 ? "Post text" : `Post ${index + 1} text`}
-              aria-invalid={over || Boolean(error) || undefined}
+              aria-invalid={over || undefined}
               {...autocomplete.inputProps}
               className={clsx(
                 "block min-h-10 w-full resize-none bg-transparent py-2 text-[18px] leading-[1.45] outline-none placeholder:text-faint focus-visible:outline-none",
@@ -461,8 +531,8 @@ function Segment({
           </ul>
         )}
 
+        {wantsCard && card.data && <LinkCard preview={card.data} interactive={false} className="mt-1 mb-2" />}
         {footer}
-        {error && <p className="mb-2 text-[13px] font-medium text-danger">{error}</p>}
         {dragging && (
           <div aria-hidden className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-accent bg-accent-soft" />
         )}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
 import { ApiError, api, type CurrentUser, type LoginRequest, type SignupRequest } from "../../api/client";
+import { forgetOfflineData } from "../../lib/pwa";
 
 export const meQueryKey = ["auth", "me"] as const;
 export const profileQueryKey = (username: string) => ["profile", username.toLowerCase()] as const;
@@ -69,6 +70,7 @@ export function useLogout() {
       // Drop every cached query so nothing from this account leaks to the next.
       queryClient.clear();
       queryClient.setQueryData(meQueryKey, null);
+      forgetOfflineData();
       navigate("/login", { replace: true });
     },
   });

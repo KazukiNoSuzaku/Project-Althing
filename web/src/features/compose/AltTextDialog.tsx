@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/Button";
 import { charCount } from "../../components/ui/TextField";
+import { openModal } from "../../lib/dialog";
 
 const MAX = 1000;
 
@@ -19,7 +20,7 @@ export function AltTextDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [alt, setAlt] = useState(initial);
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => openModal(ref.current), []);
   const length = charCount(alt);
 
   return (
@@ -57,7 +58,7 @@ export function AltTextDialog({
           id="alt-text"
           value={alt}
           onChange={(e) => setAlt(e.target.value)}
-          autoFocus
+          data-autofocus
           rows={4}
           placeholder="What's in the image? Mention text, people and what's happening."
           className="w-full resize-none rounded-md border border-line-strong bg-elevated px-3.5 py-3 text-[15px] leading-relaxed outline-none placeholder:text-faint focus:border-accent"

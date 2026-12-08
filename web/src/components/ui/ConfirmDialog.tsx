@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import { Button } from "./Button";
+import { openModal } from "../../lib/dialog";
 
 interface ConfirmDialogProps {
   title: string;
@@ -15,7 +16,7 @@ interface ConfirmDialogProps {
 /** A small modal question with one action and a way out. */
 export function ConfirmDialog({ title, description, confirmLabel, danger, busy, onConfirm, onCancel }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => openModal(ref.current), []);
 
   return (
     <dialog
@@ -38,7 +39,7 @@ export function ConfirmDialog({ title, description, confirmLabel, danger, busy, 
       <Button variant={danger ? "danger" : "primary"} className="mt-6 w-full" loading={busy} onClick={onConfirm}>
         {confirmLabel}
       </Button>
-      <Button variant="secondary" className="mt-2 w-full" onClick={onCancel} autoFocus>
+      <Button variant="secondary" className="mt-2 w-full" onClick={onCancel} data-autofocus>
         Cancel
       </Button>
     </dialog>

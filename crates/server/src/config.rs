@@ -18,6 +18,9 @@ pub struct Config {
     /// `ALTHING_SECURE_COOKIES`, default: on unless bound to a loopback
     /// address (plain-HTTP local development).
     pub secure_cookies: bool,
+    /// `ALTHING_TRUST_PROXY`, default `false`. Take client addresses (for
+    /// rate limits) from `X-Forwarded-For`: only behind a proxy that sets it.
+    pub trust_proxy: bool,
 }
 
 impl Config {
@@ -44,6 +47,10 @@ impl Config {
             read_pool_size,
             log_json: parse_bool("ALTHING_LOG_JSON", &env_or("ALTHING_LOG_JSON", "false"))?,
             secure_cookies,
+            trust_proxy: parse_bool(
+                "ALTHING_TRUST_PROXY",
+                &env_or("ALTHING_TRUST_PROXY", "false"),
+            )?,
         })
     }
 

@@ -19,4 +19,8 @@ blocking: boolean,
 /**
  * They block the viewer.
  */
-blocked_by: boolean, };
+blocked_by: boolean, 
+/**
+ * The viewer mutes them.
+ */
+muting: boolean, };

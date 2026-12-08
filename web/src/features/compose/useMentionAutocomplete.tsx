@@ -126,11 +126,11 @@ export function useMentionAutocomplete({
     }
   }
 
+  // A textarea keeps its textbox role (combobox isn't allowed on it); the
+  // textbox properties below still tie it to the suggestion list.
   const inputProps = {
-    role: "combobox" as const,
     "aria-autocomplete": "list" as const,
-    "aria-expanded": open,
-    "aria-controls": listId,
+    "aria-controls": open ? listId : undefined,
     "aria-activedescendant": open ? `${listId}-${active}` : undefined,
     onKeyDown,
     onSelect: syncCaret,

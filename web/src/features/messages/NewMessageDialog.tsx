@@ -9,6 +9,7 @@ import { Avatar } from "../../components/ui/Avatar";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { messageKeys } from "./queries";
+import { openModal } from "../../lib/dialog";
 
 /** Most people in a group, the creator included (as on the server). */
 const MAX_GROUP_MEMBERS = 32;
@@ -35,7 +36,7 @@ export function NewMessageDialog({ onClose, addTo }: { onClose: () => void; addT
   const [selected, setSelected] = useState<AuthorView[]>([]);
   const [title, setTitle] = useState("");
   const debounced = useDebounced(query.trim(), 150);
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => openModal(ref.current), []);
 
   const existing = new Set(addTo?.members.filter((m) => m.state !== "left").map((m) => m.user.id));
   const room = MAX_GROUP_MEMBERS - 1 - (addTo ? existing.size - 1 : 0);
@@ -120,7 +121,7 @@ export function NewMessageDialog({ onClose, addTo }: { onClose: () => void; addT
         ))}
         <input
           ref={input}
-          autoFocus
+          data-autofocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowLeft, Ban, Bookmark, CalendarDays, Link2, Mail, MapPin } from "lucide-react";
+import { ArrowLeft, Ban, Bookmark, CalendarDays, Flag, Link2, Mail, MapPin, Volume2, VolumeX } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
@@ -18,6 +18,8 @@ import { profileQueryKey, useMe } from "../features/auth/session";
 import { messageKeys } from "../features/messages/queries";
 import { applyProfileUpdate, postKeys } from "../features/posts/queries";
 import { EditProfileDialog } from "../features/profile/EditProfileDialog";
+import { ReportDialog } from "../features/safety/ReportDialog";
+import { useMute } from "../features/safety/queries";
 import { FollowButton } from "../features/social/FollowButton";
 import { useUserStories } from "../features/stories/queries";
 import { StoryViewer } from "../features/stories/StoryViewer";
@@ -97,6 +99,7 @@ export function ProfilePage() {
         <EmptyState title={`@${profile.username} blocked you`} description="You can't follow them or see their posts." />
       ) : (
         <>
+          {profile?.viewer.muting && <MutedNotice profile={profile} />}
           <div className="border-b border-line">
             <HeaderTabs tabs={TABS} active={tab} onChange={setTab} />
           </div>
@@ -261,7 +264,9 @@ function useBlock(username: string) {
 function ProfileMenu({ profile }: { profile: ProfileView }) {
   const toast = useToast();
   const block = useBlock(profile.username);
+  const mute = useMute(profile.username);
   const [confirming, setConfirming] = useState(false);
+  const [reporting, setReporting] = useState(false);
 
   const items: MenuItem[] = [
     {
@@ -276,9 +281,13 @@ function ProfileMenu({ profile }: { profile: ProfileView }) {
         }
       },
     },
+    profile.viewer.muting
+      ? { label: `Unmute @${profile.username}`, icon: Volume2, onSelect: () => mute.mutate(false) }
+      : { label: `Mute @${profile.username}`, icon: VolumeX, onSelect: () => mute.mutate(true) },
     profile.viewer.blocking
       ? { label: `Unblock @${profile.username}`, icon: Ban, onSelect: () => block.mutate(false) }
       : { label: `Block @${profile.username}`, icon: Ban, danger: true, onSelect: () => setConfirming(true) },
+    { label: `Report @${profile.username}`, icon: Flag, danger: true, onSelect: () => setReporting(true) },
   ];
 
   return (
@@ -297,7 +306,23 @@ function ProfileMenu({ profile }: { profile: ProfileView }) {
           onCancel={() => setConfirming(false)}
         />
       )}
+      {reporting && <ReportDialog target={{ kind: "user", username: profile.username }} onClose={() => setReporting(false)} />}
     </>
+  );
+}
+
+/** Shown on a muted account's profile: their posts are here, but nowhere else. */
+function MutedNotice({ profile }: { profile: ProfileView }) {
+  const mute = useMute(profile.username);
+  return (
+    <div className="flex items-center justify-between gap-4 border-b border-line bg-surface px-4 py-3 sm:px-6">
+      <p className="text-[14px] text-muted">
+        You muted @{profile.username}. Their posts don't appear in your feeds or notifications.
+      </p>
+      <Button size="sm" variant="secondary" loading={mute.isPending} onClick={() => mute.mutate(false)}>
+        Unmute
+      </Button>
+    </div>
   );
 }
 

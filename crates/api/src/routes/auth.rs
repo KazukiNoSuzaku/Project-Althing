@@ -21,6 +21,7 @@ use crate::{
         ApiJson, ApiQuery, CurrentUser, LoginRequest, SignupRequest, UsernameAvailability,
         UsernameQuery,
     },
+    rate_limit::ClientIp,
 };
 
 pub(crate) fn router() -> Router<AppState> {
@@ -35,9 +36,11 @@ pub(crate) fn router() -> Router<AppState> {
 /// `POST /auth/signup` — creates an account and logs it in.
 async fn signup(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     ApiJson(request): ApiJson<SignupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    state.limits().signup_per_ip.hit(&ip)?;
     let mut validator = Validator::new();
     let username = validator.check(Username::parse(&request.username));
     let email = validator.check(Email::parse(&request.email));
@@ -84,9 +87,17 @@ async fn signup(
 /// `POST /auth/login` — with a username or email, and a password.
 async fn login(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     ApiJson(request): ApiJson<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    // Both limits count every attempt: per address against one machine
+    // trying many accounts, per account against many machines trying one.
+    state.limits().login_per_ip.hit(&ip)?;
+    state
+        .limits()
+        .login_per_account
+        .hit(&request.login.trim().to_lowercase())?;
     let user = state.db().users().find_by_login(&request.login).await?;
     let password_ok = verify_password(
         Password::for_login(request.password),

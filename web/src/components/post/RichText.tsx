@@ -9,7 +9,7 @@ import { Link } from "react-router";
  */
 const TOKEN = /(https?:\/\/[^\s<]+)|(?<![\w@.])@([A-Za-z0-9_]{3,20})(?![\w@])|(?<![\w#&])#(?!\p{N}+(?![\p{L}\p{N}_]))([\p{L}\p{N}_]{1,64})/gu;
 /** Punctuation that ends a sentence is rarely part of the URL. */
-const TRAILING = /[.,!?;:'")\]]+$/;
+const TRAILING = /[.,!?;:'")\]>]+$/;
 
 export function RichText({ text, className }: { text: string; className?: string }) {
   const parts: ReactNode[] = [];
@@ -33,14 +33,14 @@ export function RichText({ text, className }: { text: string; className?: string
           target="_blank"
           rel="noopener noreferrer ugc"
           onClick={(e) => e.stopPropagation()}
-          className="text-accent-ink underline-offset-4 hover:underline"
+          className="link"
         >
           {label.length > 40 ? `${label.slice(0, 39)}…` : label}
         </a>,
       );
     } else if (mention) {
       parts.push(
-        <Link key={start} to={`/${mention}`} onClick={(e) => e.stopPropagation()} className="text-accent-ink hover:underline underline-offset-4">
+        <Link key={start} to={`/${mention}`} onClick={(e) => e.stopPropagation()} className="link">
           @{mention}
         </Link>,
       );
@@ -50,7 +50,7 @@ export function RichText({ text, className }: { text: string; className?: string
           key={start}
           to={`/explore?q=${encodeURIComponent(`#${tag}`)}`}
           onClick={(e) => e.stopPropagation()}
-          className="text-accent-ink hover:underline underline-offset-4"
+          className="link"
         >
           #{tag}
         </Link>,

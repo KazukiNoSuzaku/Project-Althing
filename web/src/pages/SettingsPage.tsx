@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { PageHeader } from "../components/layout/PageHeader";
 import { Button } from "../components/ui/Button";
 import { useLogout, useMe } from "../features/auth/session";
+import { MutedAccounts, MutedWords } from "../features/safety/MutedSettings";
 import { useTheme, type ThemePreference } from "../theme/ThemeProvider";
 
 const THEME_OPTIONS: { id: ThemePreference; label: string }[] = [
@@ -41,6 +42,17 @@ export function SettingsPage() {
             );
           })}
         </div>
+      </Section>
+
+      <Section
+        title="Muted words"
+        description="Posts with these words or phrases won't appear in your feeds. Case doesn't matter; only whole words match."
+      >
+        <MutedWords />
+      </Section>
+
+      <Section title="Muted accounts" description="Their posts and notifications are hidden. They aren't told you muted them.">
+        <MutedAccounts />
       </Section>
 
       <Section title="Account">

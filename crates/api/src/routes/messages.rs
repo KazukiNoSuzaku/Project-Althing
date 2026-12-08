@@ -458,6 +458,7 @@ async fn send(
     ApiJson(request): ApiJson<SendMessageRequest>,
 ) -> Result<(StatusCode, ApiJson<MessageView>), ApiError> {
     conversation_id(&id)?;
+    state.limits().messages_per_user.hit(&user.id)?;
     let body =
         MessageBody::parse(&request.body).map_err(|error| ApiError::Validation(vec![error]))?;
     let client_id = request

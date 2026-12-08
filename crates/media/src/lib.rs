@@ -127,6 +127,16 @@ pub struct StoryImage {
     pub blurhash: String,
 }
 
+/// Longest edge of a link preview's image (cards are at most ~600 px wide).
+pub const PREVIEW_EDGE: u32 = 1200;
+
+/// Re-encodes a link preview's image (fetched from another site, so it gets
+/// the same validation as an upload).
+#[cfg(feature = "encode")]
+pub fn process_preview_image(input: &[u8]) -> Result<ProcessedImage, MediaError> {
+    encode_webp(&fit_within(&decode(input)?, PREVIEW_EDGE))
+}
+
 /// Validates and re-encodes a story photo, keeping its aspect ratio (the
 /// viewer letterboxes what isn't 9:16).
 #[cfg(feature = "encode")]

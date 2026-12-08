@@ -1,9 +1,14 @@
 import { X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useSearchParams } from "react-router";
+
 import type { PostView } from "../../api/client";
-import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { useToast } from "../../components/ui/Toaster";
+import { useMe } from "../auth/session";
 import { Composer } from "./Composer";
+import { draftKey, saveDraft } from "./drafts";
+import { useOutbox } from "./OutboxProvider";
 
 interface ComposeOptions {
   replyTo?: PostView;
@@ -16,6 +21,19 @@ const ComposeContext = createContext<((options?: ComposeOptions) => void) | null
 export function ComposeProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<ComposeOptions | null>(null);
   const open = useCallback((next: ComposeOptions = {}) => setOptions(next), []);
+  const outbox = useOutbox();
+  useEffect(() => outbox.setReopen(open), [outbox, open]);
+
+  // The installed app's "New post" shortcut opens /?compose=1.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get("compose") !== "1") return;
+    open();
+    setParams((current) => {
+      current.delete("compose");
+      return current;
+    }, { replace: true });
+  }, [params, setParams, open]);
   return (
     <ComposeContext.Provider value={open}>
       {children}
@@ -30,14 +48,35 @@ export function useCompose() {
   return open;
 }
 
+/**
+ * The composer in a dialog. Closing it keeps what was written as a draft
+ * (the composer saves as you type); the toast offers to throw it away.
+ */
 function ComposeDialog({ replyTo, quote, onClose }: { replyTo?: PostView; quote?: PostView; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const me = useMe();
+  const toast = useToast();
   const [dirty, setDirty] = useState(false);
-  const [confirming, setConfirming] = useState(false);
 
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    // showModal focuses the first button (Close); writing is what you came for.
+    // The composer's own autofocus ran earlier, in a child effect.
+    const text = dialog?.querySelector("textarea");
+    if (text) {
+      text.focus();
+      text.setSelectionRange(text.value.length, text.value.length);
+    }
+  }, []);
 
-  const requestClose = () => (dirty ? setConfirming(true) : onClose());
+  const close = () => {
+    if (dirty) {
+      const key = draftKey({ replyTo, quote });
+      toast("Saved as a draft", "info", { label: "Discard", onClick: () => saveDraft(me.profile.id, key, null) });
+    }
+    onClose();
+  };
 
   return (
     <dialog
@@ -45,29 +84,18 @@ function ComposeDialog({ replyTo, quote, onClose }: { replyTo?: PostView; quote?
       aria-label={replyTo ? "Reply" : quote ? "Quote" : "New post"}
       onCancel={(e) => {
         e.preventDefault();
-        requestClose();
+        close();
       }}
-      onClick={(e) => e.target === ref.current && requestClose()}
+      onClick={(e) => e.target === ref.current && close()}
       className="m-0 h-dvh max-h-none w-full max-w-none bg-bg text-fg sm:bottom-auto sm:mx-auto sm:mt-[8vh] sm:h-auto sm:max-h-[84vh] sm:max-w-[600px] sm:rounded-lg sm:border sm:border-line"
     >
       <div className="flex h-14 items-center border-b border-line px-2">
-        <button type="button" onClick={requestClose} aria-label="Close" className="icon-btn">
+        <button type="button" onClick={close} aria-label="Close" className="icon-btn">
           <X className="size-5" strokeWidth={1.8} />
         </button>
         <h2 className="ml-2 text-[17px] font-semibold tracking-[-0.02em]">{replyTo ? "Reply" : quote ? "Quote" : "New post"}</h2>
       </div>
       <Composer variant="dialog" replyTo={replyTo} quote={quote} autoFocus onDirtyChange={setDirty} onPosted={onClose} />
-
-      {confirming && (
-        <ConfirmDialog
-          title="Discard this post?"
-          description="What you've written won't be saved."
-          confirmLabel="Discard"
-          danger
-          onConfirm={onClose}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
     </dialog>
   );
 }

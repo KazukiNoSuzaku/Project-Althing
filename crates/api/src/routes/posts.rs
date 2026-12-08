@@ -1,8 +1,8 @@
 use althing_domain::{
     ids::{MediaId, PostId},
     post::{
-        AltText, MAX_IMAGES_PER_POST, MAX_POSTS_PER_THREAD, PostBody, extract_hashtags,
-        extract_mentions,
+        AltText, MAX_IMAGES_PER_POST, MAX_POSTS_PER_THREAD, PostBody, extract_first_link,
+        extract_hashtags, extract_mentions,
     },
     validation::Validator,
 };
@@ -93,6 +93,7 @@ async fn create_posts(
     AuthUser { user }: AuthUser,
     ApiJson(request): ApiJson<CreatePostsRequest>,
 ) -> Result<(StatusCode, ApiJson<CreatedPosts>), ApiError> {
+    state.limits().posts_per_user.hit(&user.id)?;
     if request.posts.is_empty() {
         return Err(ApiError::BadRequest("Nothing to post.".into()));
     }
@@ -100,6 +101,17 @@ async fn create_posts(
         return Err(ApiError::BadRequest(format!(
             "A thread can have at most {MAX_POSTS_PER_THREAD} posts."
         )));
+    }
+    if let Some(client_id) = &request.client_id
+        && (client_id.is_empty()
+            || client_id.len() > 64
+            || !client_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    {
+        return Err(ApiError::BadRequest(
+            "client_id must be 1–64 letters, digits, '-' or '_'.".into(),
+        ));
     }
     for id in [&request.reply_to, &request.quote_of].into_iter().flatten() {
         if id.parse::<PostId>().is_err() {
@@ -138,11 +150,13 @@ async fn create_posts(
         if let Some(body) = body {
             let mentions = extract_mentions(body.as_str());
             let hashtags = extract_hashtags(body.as_str());
+            let link_url = extract_first_link(body.as_str());
             drafts.push(NewPost {
                 body,
                 media,
                 mentions,
                 hashtags,
+                link_url,
             });
         }
     }
@@ -151,13 +165,23 @@ async fn create_posts(
     let ids = state
         .db()
         .posts()
-        .create_thread(&user.id, request.reply_to, request.quote_of, drafts)
+        .create_thread(
+            &user.id,
+            request.reply_to,
+            request.quote_of,
+            request.reply_policy.into(),
+            request.client_id,
+            drafts,
+        )
         .await
         .map_err(|error| match error {
             CreatePostError::ParentNotFound => {
                 ApiError::Conflict("That post was deleted, so you can't reply to it.".into())
             }
             CreatePostError::Blocked => ApiError::Forbidden,
+            CreatePostError::RepliesRestricted => ApiError::NotAllowed(
+                "The author limited who can reply to this conversation.".into(),
+            ),
             CreatePostError::QuoteNotFound => {
                 ApiError::Conflict("The post you're quoting is no longer available.".into())
             }
@@ -172,6 +196,9 @@ async fn create_posts(
         })?;
 
     let posts = state.db().posts().get_many(&user.id, &ids).await?;
+    if posts.iter().any(|post| post.link_url.is_some()) {
+        state.links().wake();
+    }
     Ok((StatusCode::CREATED, ApiJson(CreatedPosts::new(posts))))
 }
 
@@ -333,14 +360,16 @@ async fn for_you_feed(
     let slice = session.items.get(offset..).unwrap_or_default();
     let slice = &slice[..slice.len().min(limit)];
     let ids: Vec<String> = slice.iter().map(|r| r.post_id.clone()).collect();
-    // Loaded now: drops what was deleted or blocked since ranking.
+    // Loaded now: drops what was deleted, blocked or muted since ranking
+    // (muted accounts are left out of ranking; muted words are caught here).
+    let filter = state.db().safety().filter(&user.id).await?;
     let mut posts: HashMap<String, PostRecord> = state
         .db()
         .posts()
         .get_many(&user.id, &ids)
         .await?
         .into_iter()
-        .filter(|post| post.deleted_at.is_none())
+        .filter(|post| post.deleted_at.is_none() && !filter.hides(post))
         .map(|post| (post.id.clone(), post))
         .collect();
 

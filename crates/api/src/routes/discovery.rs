@@ -115,13 +115,16 @@ async fn search(
                 .collect();
         }
         _ => {
+            // Muted accounts stay out of results; muted words don't apply
+            // (searching for something is asking to see it).
+            let filter = state.db().safety().filter(viewer.id()).await?;
             results.posts = state
                 .db()
                 .posts()
                 .get_many(viewer.id(), &hits.ids)
                 .await?
                 .into_iter()
-                .filter(|post| post.deleted_at.is_none())
+                .filter(|post| post.deleted_at.is_none() && !filter.mutes_user(&post.author_id))
                 .map(PostView::from)
                 .collect();
         }

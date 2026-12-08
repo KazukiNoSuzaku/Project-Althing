@@ -142,7 +142,8 @@ struct ActorRow {
 /// Actors the recipient (`?1`) hasn't blocked and isn't blocked by.
 const VISIBLE_ACTOR: &str = "NOT EXISTS (SELECT 1 FROM blocks b \
     WHERE (b.blocker_id = ?1 AND b.blocked_id = a.actor_id) \
-       OR (b.blocker_id = a.actor_id AND b.blocked_id = ?1))";
+       OR (b.blocker_id = a.actor_id AND b.blocked_id = ?1)) \
+    AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.muter_id = ?1 AND m.muted_id = a.actor_id)";
 
 /// How many actors are shown per group ("Ada, Bob and 10 others").
 const ACTORS_SHOWN: i64 = 3;
@@ -429,7 +430,8 @@ async fn post_created(
 
 /// Adds `actor` to `recipient`'s unread group for this activity (starting one
 /// if needed) and moves it to the top. Nothing happens for your own activity,
-/// across a block, or if `actor` already did this (unlike, like again).
+/// across a block, from someone you mute, or if `actor` already did this
+/// (unlike, like again).
 async fn notify(
     conn: &mut SqliteConnection,
     recipient: &str,
@@ -448,6 +450,7 @@ async fn notify(
     let skip: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM blocks \
              WHERE (blocker_id = ?1 AND blocked_id = ?2) OR (blocker_id = ?2 AND blocked_id = ?1)) \
+         OR EXISTS (SELECT 1 FROM mutes WHERE muter_id = ?1 AND muted_id = ?2) \
          OR EXISTS (SELECT 1 FROM notifications n JOIN notification_actors a ON a.notification_id = n.id \
              WHERE n.recipient_id = ?1 AND n.group_key = ?3 AND a.actor_id = ?2)",
     )

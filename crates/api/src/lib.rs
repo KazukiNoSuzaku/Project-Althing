@@ -7,8 +7,10 @@ pub mod dispatcher;
 mod dto;
 mod error;
 pub mod foryou;
+pub mod links;
 mod media_store;
 mod middleware;
+pub mod rate_limit;
 mod routes;
 mod state;
 
@@ -24,7 +26,8 @@ use tower_http::{
 };
 
 pub use error::ApiError;
-pub use state::{ApiConfig, AppState};
+pub use rate_limit::RateLimits;
+pub use state::{ApiConfig, AppState, StartupError};
 
 /// Periodic housekeeping: deletes expired sessions, post images that were
 /// uploaded but never posted (after a day), and outbox events processed more

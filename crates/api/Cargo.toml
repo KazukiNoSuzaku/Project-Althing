@@ -15,6 +15,7 @@ base64.workspace = true
 rand_core.workspace = true
 althing-storage.workspace = true
 althing-ranking.workspace = true
+althing-unfurl.workspace = true
 althing-realtime.workspace = true
 althing-search.workspace = true
 axum.workspace = true

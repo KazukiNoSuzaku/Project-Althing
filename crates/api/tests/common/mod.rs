@@ -54,6 +54,17 @@ impl TestResponse {
 
 impl TestApp {
     pub async fn new() -> Self {
+        Self::with_config(|_| {}).await
+    }
+
+    /// A fresh app enforcing `rate_limits` (other tests run without limits:
+    /// they sign up many users from the same "address").
+    pub async fn with_limits(rate_limits: althing_api::RateLimits) -> Self {
+        Self::with_config(move |config| config.rate_limits = rate_limits).await
+    }
+
+    /// A fresh app, with test defaults changed by `configure`.
+    pub async fn with_config(configure: impl FnOnce(&mut ApiConfig)) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let media_dir = dir.path().join("media");
         let (db, _writer_task) = Db::open(&DbConfig {
@@ -62,16 +73,18 @@ impl TestApp {
         })
         .await
         .expect("open db");
-        let state = AppState::new(
-            db,
-            ApiConfig {
-                media_dir: media_dir.clone(),
-                secure_cookies: false,
-                search_dir: dir.path().join("search"),
-                analytics_dir: dir.path().join("analytics"),
-            },
-        )
-        .expect("open app state");
+        let mut config = ApiConfig {
+            media_dir: media_dir.clone(),
+            secure_cookies: false,
+            search_dir: dir.path().join("search"),
+            analytics_dir: dir.path().join("analytics"),
+            trust_proxy: false,
+            rate_limits: althing_api::RateLimits::unlimited(),
+            // Tests serve pages to preview from 127.0.0.1.
+            allow_private_links: true,
+        };
+        configure(&mut config);
+        let state = AppState::new(db, config).expect("open app state");
         Self {
             router: app(state.clone(), None),
             state,

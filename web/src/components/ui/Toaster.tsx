@@ -16,7 +16,8 @@ interface Toast {
   action?: ToastAction;
 }
 
-type ShowToast = (message: string, tone?: Tone, action?: ToastAction) => void;
+/** `durationMs` defaults to 4 s; give more when the action needs time (Undo). */
+type ShowToast = (message: string, tone?: Tone, action?: ToastAction, durationMs?: number) => void;
 
 const ToastContext = createContext<ShowToast | null>(null);
 
@@ -27,10 +28,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
 
-  const show = useCallback<ShowToast>((message, tone = "info", action) => {
+  const show = useCallback<ShowToast>((message, tone = "info", action, durationMs = DURATION_MS) => {
     const id = nextId.current++;
     setToasts((current) => [...current.slice(-2), { id, message, tone, action }]);
-    window.setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), DURATION_MS);
+    window.setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), durationMs);
   }, []);
 
   return (

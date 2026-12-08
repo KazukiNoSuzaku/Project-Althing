@@ -89,11 +89,11 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] Criterion benchmarks of ranking; comparison of fan-out on read and fan-out on write ([BENCHMARKS.md](BENCHMARKS.md))
 
 ## Phase 8: Polish
-- [ ] Keyboard shortcuts, accessibility audit (axe), focus management
-- [ ] Installable PWA, offline feed cache, queue for posts written offline
-- [ ] Safety: mute users, mute words, reports, controls on who can reply
-- [ ] Rate limiting on login, sign-up and posting
-- [ ] Animations (shared-element transitions, spring animation on like), undo send, drafts, link previews (with SSRF protection)
+- [x] Keyboard shortcuts, accessibility audit (axe: no violations on the main screens, light and dark), focus management
+- [x] Installable PWA, offline feed cache, queue for posts written offline
+- [x] Safety: mute users, mute words, reports, controls on who can reply
+- [x] Rate limiting on login, sign-up and posting
+- [x] Animations (shared-element transitions, spring animation on like), undo send, drafts, link previews (with SSRF protection)
 
 ## Phase 9: Proof and delivery
 - [ ] Load tests (k6 or goose), benchmark write-up

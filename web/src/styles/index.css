@@ -17,16 +17,17 @@
   --surface-hover: #e9e7e2;
   --elevated: #fdfdfb;
   --fg: #141413;
-  --muted: #67655f;
-  --faint: #9a978f;
+  /* Text levels on paper: fg 17:1, muted 6.9:1, faint 5.0:1 (all pass AA). */
+  --muted: #57554f;
+  --faint: #6c6a63;
   --line: rgb(20 20 19 / 0.12);
   --line-strong: rgb(20 20 19 / 0.24);
   --accent: #ee4b00;
   --accent-ink: #c43c00; /* accent as text on paper: 5.9:1 */
   --accent-fg: #141413; /* text on the accent: 4.9:1 */
   --accent-soft: rgb(238 75 0 / 0.1);
-  --like: #ee4b00;
-  --repost: #1f8a4c;
+  --like: #c94000; /* as text (liked count): 4.6:1 */
+  --repost: #1a7a43;
   --online: #1f8a4c;
   --danger: #d92d20;
   --skeleton: #e8e6e1;
@@ -40,8 +41,8 @@
   --surface-hover: #201f1e;
   --elevated: #1a1a19;
   --fg: #edece8;
-  --muted: #94928b;
-  --faint: #6a6863;
+  --muted: #a8a69f;
+  --faint: #8a8881;
   --line: rgb(237 236 232 / 0.11);
   --line-strong: rgb(237 236 232 / 0.22);
   --accent: #ff5c1a;
@@ -292,13 +293,42 @@ body {
   @apply animate-shake;
 }
 
-/* Like: the heart settles in from slightly small. Short and without overshoot. */
+/*
+ * Like: the heart springs in, overshoots a little and settles. The curve is
+ * a damped spring (damping ratio 0.5) sampled into linear(); browsers
+ * without linear() get a plain ease-out.
+ */
 @keyframes like-pop {
-  from { transform: scale(0.72); }
+  from { transform: scale(0.6); }
   to { transform: scale(1); }
 }
 .like-pop {
-  animation: like-pop 220ms var(--ease-out);
+  animation: like-pop 600ms var(--ease-out);
+  animation-timing-function: linear(0, 0.025, 0.09, 0.185, 0.299, 0.422, 0.548, 0.669, 0.78, 0.879, 0.964, 1.033, 1.086, 1.124,
+    1.148, 1.16, 1.163, 1.157, 1.145, 1.128, 1.109, 1.089, 1.069, 1.049, 1.031, 1.016, 1.003, 0.992, 0.984, 0.979, 0.975,
+    0.974, 0.974, 0.975, 0.977, 0.98, 1);
+}
+
+/* A post opened from a feed grows into the post page (View Transitions). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+}
+::view-transition-group(focal-post) {
+  animation-duration: 260ms;
+  animation-timing-function: var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .like-pop,
+  .heart-burst {
+    animation: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }
 
 /* Double-tap on a photo: a white heart blooms and fades. */

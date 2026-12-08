@@ -76,6 +76,7 @@ async fn create(
     AuthUser { user }: AuthUser,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, ApiJson<StoryGroup>), ApiError> {
+    state.limits().posts_per_user.hit(&user.id)?;
     let mut upload = None;
     let mut caption = String::new();
     while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {

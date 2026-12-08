@@ -1,13 +1,15 @@
 import clsx from "clsx";
 import { LogOut, MoreHorizontal, PenLine, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useMatch } from "react-router";
+import { NavLink, Outlet, useLocation, useMatch } from "react-router";
 
 import { useLogout, useMe } from "../../features/auth/session";
 import { ComposeProvider, useCompose } from "../../features/compose/ComposeProvider";
+import { OutboxProvider } from "../../features/compose/OutboxProvider";
 import { useInboxCounts } from "../../features/messages/queries";
 import { badgeText, useUnreadCount } from "../../features/notifications/queries";
 import { RealtimeProvider } from "../../features/realtime/RealtimeProvider";
+import { KeyboardShortcuts } from "../../features/shortcuts/KeyboardShortcuts";
 import { Avatar } from "../ui/Avatar";
 import { Mark, Wordmark } from "../ui/Logo";
 import { BOOKMARKS_ITEM, NAV_ITEMS, SETTINGS_ITEM, type NavItem } from "./navigation";
@@ -26,9 +28,11 @@ import { RightRail } from "./RightRail";
 export function AppShell() {
   return (
     <RealtimeProvider>
-      <ComposeProvider>
-        <Shell />
-      </ComposeProvider>
+      <OutboxProvider>
+        <ComposeProvider>
+          <Shell />
+        </ComposeProvider>
+      </OutboxProvider>
     </RealtimeProvider>
   );
 }
@@ -50,8 +54,9 @@ function Shell() {
 
       <main
         id="main"
+        tabIndex={-1}
         className={clsx(
-          "min-h-dvh w-full border-line sm:border-x sm:pb-0",
+          "min-h-dvh w-full outline-none border-line sm:border-x sm:pb-0",
           messages ? "max-w-[976px] min-w-0 flex-1" : "max-w-[640px] pb-24",
         )}
       >
@@ -61,8 +66,35 @@ function Shell() {
       {!messages && <RightRail />}
       {!inChat && <BottomTabBar />}
       {!messages && <MobileComposeButton />}
+      <KeyboardShortcuts />
+      <RouteFocus />
     </div>
   );
+}
+
+/**
+ * After navigating, move focus to the new page's heading, as a full page
+ * load would: screen readers announce where you are, and Tab continues
+ * from the top of the content instead of the link you clicked.
+ */
+function RouteFocus() {
+  const { pathname } = useLocation();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    // Messages manages focus itself (the open chat focuses its input).
+    if (pathname.startsWith("/messages")) return;
+    // After the page has rendered its header.
+    const frame = requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>("main h1") ?? document.getElementById("main");
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pathname]);
+  return null;
 }
 
 function useNavItems(): NavItem[] {

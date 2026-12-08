@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use althing_domain::{
     ids::PostId,
     post::{AltText, PostBody},
+    safety::ReplyPolicy,
     time::now_ms,
 };
 use serde_json::json;
@@ -14,6 +15,7 @@ use crate::{
     Db, StorageError, discovery,
     media::{MEDIA_COLUMNS, MediaRecord},
     outbox,
+    safety::ContentFilter,
 };
 
 /// A post joined with what's needed to show it: author, the username it
@@ -41,6 +43,18 @@ pub struct PostRecord {
     pub liked: bool,
     pub reposted: bool,
     pub bookmarked: bool,
+    /// Who can reply to the conversation this post is in.
+    pub reply_policy: String,
+    /// Whether the viewer may reply (the policy, applied to them).
+    pub can_reply: bool,
+    /// The post's first link, and its preview once fetched.
+    pub link_url: Option<String>,
+    pub link_title: Option<String>,
+    pub link_description: Option<String>,
+    pub link_site_name: Option<String>,
+    pub link_image_path: Option<String>,
+    pub link_image_width: Option<i64>,
+    pub link_image_height: Option<i64>,
     #[sqlx(skip)]
     pub media: Vec<MediaRecord>,
     /// The quoted post, if it exists and the viewer can see it. Quotes are
@@ -89,6 +103,8 @@ pub struct NewPost {
     pub mentions: Vec<String>,
     /// Lowercase hashtags (without '#') in the body.
     pub hashtags: Vec<String>,
+    /// The first link in the body (previewed in the background).
+    pub link_url: Option<String>,
 }
 
 /// A post with its context, for the post page.
@@ -135,6 +151,8 @@ pub enum CreatePostError {
     MediaNotFound { post: usize },
     #[error("the quoted post doesn't exist")]
     QuoteNotFound,
+    #[error("the conversation's author limited who can reply")]
+    RepliesRestricted,
     #[error(transparent)]
     Storage(#[from] StorageError),
 }
@@ -158,11 +176,22 @@ const POST_SELECT: &str = "\
            p.reply_count, p.like_count, p.repost_count, p.quote_count, \
            EXISTS (SELECT 1 FROM likes l WHERE l.user_id = ?1 AND l.post_id = p.id) AS liked, \
            EXISTS (SELECT 1 FROM reposts r WHERE r.user_id = ?1 AND r.post_id = p.id) AS reposted, \
-           EXISTS (SELECT 1 FROM bookmarks k WHERE k.user_id = ?1 AND k.post_id = p.id) AS bookmarked \
+           EXISTS (SELECT 1 FROM bookmarks k WHERE k.user_id = ?1 AND k.post_id = p.id) AS bookmarked, \
+           p.reply_policy, \
+           CASE WHEN p.reply_policy = 'everyone' OR rp.author_id IS NULL OR rp.author_id = ?1 THEN 1 \
+                WHEN p.reply_policy = 'following' THEN EXISTS (SELECT 1 FROM follows cf \
+                     WHERE cf.follower_id = rp.author_id AND cf.followee_id = ?1) \
+                ELSE EXISTS (SELECT 1 FROM mentions cm WHERE cm.post_id = rp.id AND cm.user_id = ?1) \
+           END AS can_reply, \
+           p.link_url, lp.title AS link_title, lp.description AS link_description, \
+           lp.site_name AS link_site_name, lp.image_path AS link_image_path, \
+           lp.image_width AS link_image_width, lp.image_height AS link_image_height \
     FROM posts p \
     JOIN users u ON u.id = p.author_id \
     LEFT JOIN posts pp ON pp.id = p.reply_to_id \
-    LEFT JOIN users pu ON pu.id = pp.author_id";
+    LEFT JOIN users pu ON pu.id = pp.author_id \
+    LEFT JOIN posts rp ON rp.id = p.root_id \
+    LEFT JOIN link_previews lp ON lp.url = p.link_url AND lp.status = 'ok'";
 
 /// Hides posts between the viewer (`?1`) and anyone either of them blocks.
 const VISIBLE: &str = "NOT EXISTS (SELECT 1 FROM blocks b \
@@ -253,6 +282,7 @@ impl Posts<'_> {
             "{POST_SELECT} WHERE p.id IN ( \
                 SELECT p2.id FROM follows f JOIN posts p2 ON p2.author_id = f.followee_id \
                 WHERE f.follower_id = ?1 AND p2.id > ?2 AND p2.reply_to_id IS NULL AND p2.deleted_at IS NULL \
+                  AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.muter_id = ?1 AND m.muted_id = p2.author_id) \
                 ORDER BY p2.id DESC LIMIT ?3) \
              AND {VISIBLE} ORDER BY p.id DESC"
         );
@@ -485,6 +515,14 @@ impl Posts<'_> {
             .map(|post| (post.id.clone(), post))
             .collect();
         let reposters = self.reposters(&keys).await?;
+        // Feeds skip what the viewer muted; a profile or bookmarks show it
+        // (going there is asking to see it).
+        let filter = match timeline {
+            Timeline::Following | Timeline::Latest | Timeline::Hashtag(_) => {
+                self.db.safety().filter(viewer).await?
+            }
+            _ => ContentFilter::default(),
+        };
 
         let mut seen = std::collections::HashSet::new();
         let entries = keys
@@ -496,6 +534,12 @@ impl Posts<'_> {
                     Some(id) => Some(reposters.get(&id)?.clone()),
                     None => None,
                 };
+                let muted_reposter = reposted_by
+                    .as_ref()
+                    .is_some_and(|r| filter.mutes_user(&r.id));
+                if filter.hides(&post) || muted_reposter {
+                    return None;
+                }
                 Some(FeedEntry { post, reposted_by })
             })
             .collect();
@@ -544,11 +588,18 @@ impl Posts<'_> {
     /// Writes one post, or a thread of several, atomically. With `reply_to`,
     /// the first post replies to it; each later post replies to the one
     /// before. Returns the new post IDs in order.
+    ///
+    /// `reply_policy` applies to a new conversation (replies follow their
+    /// conversation's). With a `client_id` this account has used before,
+    /// nothing is written and the earlier thread's IDs are returned: a
+    /// client retrying a publish it isn't sure went through posts once.
     pub async fn create_thread(
         &self,
         author_id: &str,
         reply_to: Option<String>,
         quote_of: Option<String>,
+        reply_policy: ReplyPolicy,
+        client_id: Option<String>,
         posts: Vec<NewPost>,
     ) -> Result<Vec<String>, CreatePostError> {
         let author_id = author_id.to_owned();
@@ -561,12 +612,18 @@ impl Posts<'_> {
             .writer()
             .try_transaction(move |conn| {
                 Box::pin(async move {
-                    let (mut parent, mut root) = match reply_to {
+                    if let Some(client_id) = &client_id
+                        && let Some(existing) = earlier_publish(conn, &author_id, client_id).await?
+                    {
+                        return Ok(existing);
+                    }
+                    let (mut parent, mut root, policy) = match reply_to {
                         Some(parent_id) => {
-                            let root = check_can_reply(conn, &author_id, &parent_id).await?;
-                            (Some(parent_id), Some(root))
+                            let (root, policy) =
+                                check_can_reply(conn, &author_id, &parent_id).await?;
+                            (Some(parent_id), Some(root), policy)
                         }
-                        None => (None, None),
+                        None => (None, None, reply_policy.as_str().to_owned()),
                     };
                     if let Some(quoted) = &quote_of {
                         check_can_quote(conn, &author_id, quoted).await?;
@@ -578,8 +635,9 @@ impl Posts<'_> {
                         // Only the first post of a thread carries the quote.
                         let quote = if index == 0 { quote_of.clone() } else { None };
                         sqlx::query(
-                            "INSERT INTO posts (id, author_id, body, reply_to_id, root_id, has_media, quote_of_id, created_at) \
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            "INSERT INTO posts (id, author_id, body, reply_to_id, root_id, has_media, quote_of_id, \
+                                                reply_policy, client_id, link_url, created_at) \
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         )
                         .bind(id)
                         .bind(&author_id)
@@ -588,6 +646,9 @@ impl Posts<'_> {
                         .bind(&root_id)
                         .bind(!post.media.is_empty())
                         .bind(&quote)
+                        .bind(&policy)
+                        .bind(if index == 0 { client_id.as_deref() } else { None })
+                        .bind(&post.link_url)
                         .bind(now)
                         .execute(&mut *conn)
                         .await
@@ -824,11 +885,46 @@ async fn check_can_quote(
 }
 
 /// Checks the parent can be replied to and returns its conversation root.
+/// The thread `client_id` started, if this author already published one with
+/// it: its posts share the first one's conversation, author and timestamp.
+async fn earlier_publish(
+    conn: &mut SqliteConnection,
+    author_id: &str,
+    client_id: &str,
+) -> Result<Option<Vec<String>>, CreatePostError> {
+    let first: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT id, root_id, created_at FROM posts WHERE author_id = ? AND client_id = ?",
+    )
+    .bind(author_id)
+    .bind(client_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(StorageError::from)?;
+    let Some((first_id, root_id, created_at)) = first else {
+        return Ok(None);
+    };
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM posts WHERE root_id = ? AND author_id = ? AND created_at = ? AND id >= ? \
+         ORDER BY id",
+    )
+    .bind(&root_id)
+    .bind(author_id)
+    .bind(created_at)
+    .bind(&first_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(StorageError::from)?;
+    Ok(Some(ids))
+}
+
+/// Checks `author_id` may reply to `parent_id`: it exists, no block between
+/// them, and the conversation's reply policy lets them. Returns the
+/// conversation's root and policy.
 async fn check_can_reply(
     conn: &mut SqliteConnection,
     author_id: &str,
     parent_id: &str,
-) -> Result<String, CreatePostError> {
+) -> Result<(String, String), CreatePostError> {
     let parent: Option<(String, String)> =
         sqlx::query_as("SELECT root_id, author_id FROM posts WHERE id = ? AND deleted_at IS NULL")
             .bind(parent_id)
@@ -851,7 +947,42 @@ async fn check_can_reply(
     if blocked {
         return Err(CreatePostError::Blocked);
     }
-    Ok(root_id)
+
+    // The policy is the root's (replies carry a copy). A root deleted
+    // outright leaves the conversation open.
+    let root: Option<(String, String)> =
+        sqlx::query_as("SELECT reply_policy, author_id FROM posts WHERE id = ?")
+            .bind(&root_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(StorageError::from)?;
+    let Some((policy, root_author)) = root else {
+        return Ok((root_id, ReplyPolicy::Everyone.as_str().to_owned()));
+    };
+    let allowed = match ReplyPolicy::from_db(&policy) {
+        _ if root_author == author_id => true,
+        ReplyPolicy::Everyone => true,
+        ReplyPolicy::Following => sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?)",
+        )
+        .bind(&root_author)
+        .bind(author_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(StorageError::from)?,
+        ReplyPolicy::Mentioned => sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM mentions WHERE post_id = ? AND user_id = ?)",
+        )
+        .bind(&root_id)
+        .bind(author_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(StorageError::from)?,
+    };
+    if !allowed {
+        return Err(CreatePostError::RepliesRestricted);
+    }
+    Ok((root_id, policy))
 }
 
 /// Removes tombstones nothing hangs off any more, starting at `id` and

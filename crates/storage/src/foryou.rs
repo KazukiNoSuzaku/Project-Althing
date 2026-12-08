@@ -147,6 +147,7 @@ impl ForYou<'_> {
                  FROM posts p WHERE p.id IN ({}) \
                    AND p.author_id <> ?1 AND p.reply_to_id IS NULL AND p.deleted_at IS NULL \
                    AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.user_id = ?1 AND l.post_id = p.id) \
+                   AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.muter_id = ?1 AND m.muted_id = p.author_id) \
                    AND NOT EXISTS (SELECT 1 FROM blocks b \
                        WHERE (b.blocker_id = ?1 AND b.blocked_id = p.author_id) \
                           OR (b.blocker_id = p.author_id AND b.blocked_id = ?1))",

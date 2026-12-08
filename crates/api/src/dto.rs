@@ -4,10 +4,12 @@
 //! `web/src/api/generated/` when `cargo test` runs, so the frontend and the
 //! backend can't drift apart.
 
+use althing_domain::safety::{ReplyPolicy, ReportReason};
 use althing_storage::{
     discovery::HashtagRecord,
     engagement::Engagement,
     graph::{ListedUser, Relationship},
+    links::LinkPreviewRecord,
     media::MediaRecord,
     messages::{
         ConversationKind as StoredConversationKind, InboxCounts as StoredInboxCounts,
@@ -15,6 +17,7 @@ use althing_storage::{
     },
     notifications::{NotificationActor, NotificationKind as Kind, NotificationRecord},
     posts::{FeedEntry, PostRecord, Thread},
+    safety::MutedWordRecord,
     stories::{StoryRecord, StoryViewer},
     users::UserRecord,
 };
@@ -163,6 +166,8 @@ pub struct RelationshipView {
     pub blocking: bool,
     /// They block the viewer.
     pub blocked_by: bool,
+    /// The viewer mutes them.
+    pub muting: bool,
 }
 
 impl From<Relationship> for RelationshipView {
@@ -172,6 +177,7 @@ impl From<Relationship> for RelationshipView {
             followed_by: r.followed_by,
             blocking: r.blocking,
             blocked_by: r.blocked_by,
+            muting: r.muting,
         }
     }
 }
@@ -271,12 +277,94 @@ pub struct PostView {
     /// The quoted post (one level deep: its own `quote` is always `null`).
     pub quote: Option<Box<PostView>>,
     pub viewer: PostViewerState,
+    /// Who can reply to this conversation.
+    pub reply_policy: ReplyPolicyView,
+    /// Whether the viewer may reply.
+    pub can_reply: bool,
+    /// A card for the first link in the body, once it has been fetched.
+    pub link_preview: Option<LinkPreviewView>,
     /// Milliseconds since the Unix epoch.
     #[ts(type = "number")]
     pub created_at: i64,
     /// A deleted post kept as a placeholder because it has replies. Its
     /// body and media are empty.
     pub deleted: bool,
+}
+
+/// A preview card for a link. The image is a copy served from our own
+/// media, never the linked site.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct LinkPreviewView {
+    pub url: String,
+    /// The host, without `www.`, for the card's footer.
+    pub domain: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site_name: Option<String>,
+    pub image_url: Option<String>,
+    #[ts(type = "number | null")]
+    pub image_width: Option<i64>,
+    #[ts(type = "number | null")]
+    pub image_height: Option<i64>,
+}
+
+impl LinkPreviewView {
+    /// A card, or `None` when there's nothing worth showing.
+    #[must_use]
+    pub fn new(record: LinkPreviewRecord) -> Option<Self> {
+        if record.title.is_none() && record.description.is_none() {
+            return None;
+        }
+        let domain = althing_unfurl::Url::parse(&record.url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .map(|host| host.strip_prefix("www.").map(str::to_owned).unwrap_or(host))
+            .unwrap_or_default();
+        Some(Self {
+            domain,
+            url: record.url,
+            title: record.title,
+            description: record.description,
+            site_name: record.site_name,
+            image_url: media_url(record.image_path),
+            image_width: record.image_width,
+            image_height: record.image_height,
+        })
+    }
+}
+
+/// Who can reply to a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReplyPolicyView {
+    #[default]
+    Everyone,
+    /// Accounts the author follows.
+    Following,
+    /// Accounts @mentioned in the first post.
+    Mentioned,
+}
+
+impl From<ReplyPolicyView> for ReplyPolicy {
+    fn from(view: ReplyPolicyView) -> Self {
+        match view {
+            ReplyPolicyView::Everyone => Self::Everyone,
+            ReplyPolicyView::Following => Self::Following,
+            ReplyPolicyView::Mentioned => Self::Mentioned,
+        }
+    }
+}
+
+impl From<ReplyPolicy> for ReplyPolicyView {
+    fn from(policy: ReplyPolicy) -> Self {
+        match policy {
+            ReplyPolicy::Everyone => Self::Everyone,
+            ReplyPolicy::Following => Self::Following,
+            ReplyPolicy::Mentioned => Self::Mentioned,
+        }
+    }
 }
 
 /// The viewer's own engagement with a post (all `false` when logged out).
@@ -397,6 +485,19 @@ impl From<PostRecord> for PostView {
                 reposted: post.reposted,
                 bookmarked: post.bookmarked,
             },
+            reply_policy: ReplyPolicy::from_db(&post.reply_policy).into(),
+            can_reply: post.can_reply,
+            link_preview: post.link_url.and_then(|url| {
+                LinkPreviewView::new(LinkPreviewRecord {
+                    url,
+                    title: post.link_title,
+                    description: post.link_description,
+                    site_name: post.link_site_name,
+                    image_path: post.link_image_path,
+                    image_width: post.link_image_width,
+                    image_height: post.link_image_height,
+                })
+            }),
             created_at: post.created_at,
             deleted: post.deleted_at.is_some(),
         }
@@ -467,6 +568,14 @@ pub struct CreatePostsRequest {
     #[serde(default)]
     pub quote_of: Option<String>,
     pub posts: Vec<DraftPost>,
+    /// For a new conversation: who can reply (default everyone). Ignored
+    /// for replies, which follow their conversation's.
+    #[serde(default)]
+    pub reply_policy: ReplyPolicyView,
+    /// Chosen by the client for this publish. Sending the same one again
+    /// (a retry) returns the posts made the first time instead of new ones.
+    #[serde(default)]
+    pub client_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -1254,4 +1363,83 @@ pub struct HealthResponse {
     pub database: String,
     #[ts(type = "number")]
     pub uptime_secs: u64,
+}
+
+// ---------------------------------------------------------------- safety
+
+/// A muted word or phrase.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct MutedWordView {
+    pub word: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+impl From<MutedWordRecord> for MutedWordView {
+    fn from(record: MutedWordRecord) -> Self {
+        Self {
+            word: record.word,
+            created_at: record.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct MutedWordList {
+    pub items: Vec<MutedWordView>,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct MuteWordRequest {
+    pub word: String,
+}
+
+/// What's being reported.
+#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReportKind {
+    Post,
+    User,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReportReasonView {
+    Spam,
+    Harassment,
+    Hate,
+    Violence,
+    SelfHarm,
+    Impersonation,
+    Other,
+}
+
+impl From<ReportReasonView> for ReportReason {
+    fn from(view: ReportReasonView) -> Self {
+        match view {
+            ReportReasonView::Spam => Self::Spam,
+            ReportReasonView::Harassment => Self::Harassment,
+            ReportReasonView::Hate => Self::Hate,
+            ReportReasonView::Violence => Self::Violence,
+            ReportReasonView::SelfHarm => Self::SelfHarm,
+            ReportReasonView::Impersonation => Self::Impersonation,
+            ReportReasonView::Other => Self::Other,
+        }
+    }
+}
+
+/// `kind` and `id` say what's reported: a post ID, or a username.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct ReportRequest {
+    pub kind: ReportKind,
+    pub id: String,
+    pub reason: ReportReasonView,
+    #[serde(default)]
+    pub details: String,
 }

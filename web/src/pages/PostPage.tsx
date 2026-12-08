@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, api, type PostView } from "../api/client";
 import { PageHeader } from "../components/layout/PageHeader";
 import { MediaGrid } from "../components/post/MediaGrid";
-import { PostActions, PostCard, PostMenu, Quote } from "../components/post/PostCard";
+import { LinkPreview, PostActions, PostCard, PostMenu, Quote, replyLimitText } from "../components/post/PostCard";
 import { FeedSkeleton } from "../components/post/PostFeed";
 import { RichText } from "../components/post/RichText";
 import { Avatar } from "../components/ui/Avatar";
@@ -75,7 +75,12 @@ export function PostPage() {
       {continuation.map((item, index) => (
         <PostCard key={item.id} post={item} connectTop={index > 0} connectBottom={index < continuation.length - 1} hideReplyContext />
       ))}
-      {!post.deleted && <Composer replyTo={post} placeholder="Post your reply" />}
+      {!post.deleted &&
+        (post.can_reply ? (
+          <Composer replyTo={post} placeholder="Post your reply" />
+        ) : (
+          <p className="border-b border-line px-4 py-4 text-[14px] text-muted sm:px-6">{replyLimitText(post)}</p>
+        ))}
       {replies.map((reply) => (
         <PostCard key={reply.id} post={reply} hideReplyContext={reply.reply_to_id === post.id} />
       ))}
@@ -98,10 +103,17 @@ function FocalPost({ post, connectTop, hasContinuation }: { post: PostView; conn
   if (post.deleted) return <PostCard post={post} connectTop={connectTop} connectBottom={hasContinuation} />;
 
   return (
-    <article ref={ref} className="scroll-mt-14 border-b border-line px-4 pt-3 sm:px-6" aria-label={`Post by ${post.author.display_name}`}>
+    <article
+      ref={ref}
+      data-post={post.id}
+      tabIndex={-1}
+      className="scroll-mt-14 border-b border-line px-4 pt-3 outline-none focus-visible:shadow-[inset_2px_0_0_var(--accent)] sm:px-6"
+      style={{ viewTransitionName: "focal-post" }}
+      aria-label={`Post by ${post.author.display_name}`}
+    >
       <div className="relative flex items-center gap-3">
         {connectTop && <span aria-hidden className="absolute -top-3 left-[19px] h-2 w-0.5 bg-line-strong" />}
-        <Link to={`/${post.author.username}`}>
+        <Link to={`/${post.author.username}`} aria-label={`${post.author.display_name}'s profile`}>
           <Avatar user={post.author} className="size-10" />
         </Link>
         <Link to={`/${post.author.username}`} className="min-w-0 leading-tight">
@@ -114,13 +126,14 @@ function FocalPost({ post, connectTop, hasContinuation }: { post: PostView; conn
       {post.reply_to_username && !connectTop && (
         <p className="mt-3 text-[14px] text-muted">
           Replying to{" "}
-          <Link to={`/${post.reply_to_username}`} className="text-accent-ink hover:underline underline-offset-4">
+          <Link to={`/${post.reply_to_username}`} className="link">
             @{post.reply_to_username}
           </Link>
         </p>
       )}
       {post.body && <RichText text={post.body} className="mt-3 text-[19px] leading-[1.45] tracking-[-0.005em] whitespace-pre-wrap break-words" />}
       {post.media.length > 0 && <MediaGrid media={post.media} className="mt-3" />}
+      <LinkPreview post={post} className="mt-3" />
       <Quote post={post} className="mt-3" />
 
       <p className="mt-4 text-[14px] text-muted">

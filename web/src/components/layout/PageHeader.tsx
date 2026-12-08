@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import clsx from "clsx";
 import type { ReactNode } from "react";
 
@@ -8,11 +9,14 @@ export function PageHeader({ title, leading, trailing, children }: {
   trailing?: ReactNode;
   children?: ReactNode;
 }) {
+  useDocumentTitle(typeof title === "string" ? title : null);
   return (
     <div className="sticky top-0 z-20 border-b border-line bg-bg">
       <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
         {leading}
-        <h1 className="min-w-0 flex-1 truncate text-[19px] font-semibold tracking-[-0.025em]">{title}</h1>
+        <h1 tabIndex={-1} className="min-w-0 flex-1 truncate text-[19px] font-semibold tracking-[-0.025em] outline-none">
+          {title}
+        </h1>
         {trailing}
       </div>
       {children}
@@ -61,4 +65,13 @@ export function HeaderTabs<T extends string>({
       })}
     </div>
   );
+}
+
+/** "Page / Althing" in the tab, keeping the unread "(3) " prefix the realtime layer adds. */
+function useDocumentTitle(title: string | null) {
+  useEffect(() => {
+    if (!title) return;
+    const prefix = /^\(\S+\) /.exec(document.title)?.[0] ?? "";
+    document.title = `${prefix}${title} / Althing`;
+  }, [title]);
 }

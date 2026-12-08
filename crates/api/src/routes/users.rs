@@ -5,7 +5,7 @@ use althing_domain::{
 };
 use althing_media::{ImageKind, MAX_UPLOAD_BYTES, ProcessedImage};
 use althing_storage::{
-    graph::{FollowError, FollowList},
+    graph::{FollowError, FollowList, ListedUser},
     users::{ImageSlot, ProfileUpdate, UserRecord},
 };
 use axum::{
@@ -31,6 +31,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/users/{username}", get(get_profile))
         .route("/users/{username}/follow", post(follow).delete(unfollow))
         .route("/users/{username}/block", post(block).delete(unblock))
+        .route("/users/{username}/mute", post(mute).delete(unmute))
+        .route("/users/me/muted", get(muted))
         .route("/users/{username}/followers", get(followers))
         .route("/users/{username}/following", get(following))
         .route("/users/me", patch(update_profile))
@@ -145,6 +147,65 @@ async fn unblock(
     Ok(ApiJson(profile_view(&state, &me.id, them).await?))
 }
 
+/// `POST /users/{username}/mute` — hide their posts from your feeds and
+/// their activity from your notifications. They aren't told.
+async fn mute(
+    State(state): State<AppState>,
+    AuthUser { user: me }: AuthUser,
+    Path(username): Path<String>,
+) -> Result<ApiJson<ProfileView>, ApiError> {
+    let them = find_user(&state, &username).await?;
+    if them.id == me.id {
+        return Err(ApiError::BadRequest("You can't mute yourself.".into()));
+    }
+    state.db().graph().mute(&me.id, &them.id).await?;
+    Ok(ApiJson(profile_view(&state, &me.id, them).await?))
+}
+
+/// `DELETE /users/{username}/mute`
+async fn unmute(
+    State(state): State<AppState>,
+    AuthUser { user: me }: AuthUser,
+    Path(username): Path<String>,
+) -> Result<ApiJson<ProfileView>, ApiError> {
+    let them = find_user(&state, &username).await?;
+    state.db().graph().unmute(&me.id, &them.id).await?;
+    Ok(ApiJson(profile_view(&state, &me.id, them).await?))
+}
+
+/// `GET /users/me/muted?cursor=` — accounts you mute, latest first.
+async fn muted(
+    State(state): State<AppState>,
+    AuthUser { user: me }: AuthUser,
+    ApiQuery(query): ApiQuery<PageQuery>,
+) -> Result<ApiJson<ProfilePage>, ApiError> {
+    let before = parse_list_cursor(query.cursor.as_deref());
+    let limit = query.limit();
+    let rows = state.db().graph().muted(&me.id, before, limit + 1).await?;
+    Ok(ApiJson(list_page(rows, limit)))
+}
+
+/// Cursor format: "<listed_at>.<user id>" of the previous page's last row.
+fn parse_list_cursor(cursor: Option<&str>) -> Option<(i64, String)> {
+    let (time, id) = cursor?.split_once('.')?;
+    Some((time.parse().ok()?, id.to_owned()))
+}
+
+/// A page from `limit + 1` rows (the extra one says there's more).
+fn list_page(mut rows: Vec<ListedUser>, limit: u32) -> ProfilePage {
+    let next_cursor = if rows.len() > limit as usize {
+        rows.truncate(limit as usize);
+        rows.last()
+            .map(|row| format!("{}.{}", row.listed_at, row.user.id))
+    } else {
+        None
+    };
+    ProfilePage {
+        items: rows.into_iter().map(Into::into).collect(),
+        next_cursor,
+    }
+}
+
 /// `GET /users/{username}/followers?cursor=`
 async fn followers(
     state: State<AppState>,
@@ -173,28 +234,14 @@ async fn follow_list(
     list: FollowList,
 ) -> Result<ApiJson<ProfilePage>, ApiError> {
     let user = find_user(&state, &username).await?;
-    // Cursor format: "<listed_at>.<user id>" of the previous page's last row.
-    let before = query.cursor.as_deref().and_then(|cursor| {
-        let (time, id) = cursor.split_once('.')?;
-        Some((time.parse().ok()?, id.to_owned()))
-    });
+    let before = parse_list_cursor(query.cursor.as_deref());
     let limit = query.limit();
-    let mut rows = state
+    let rows = state
         .db()
         .graph()
         .list(viewer.id(), &user.id, list, before, limit + 1)
         .await?;
-    let next_cursor = if rows.len() > limit as usize {
-        rows.truncate(limit as usize);
-        rows.last()
-            .map(|row| format!("{}.{}", row.listed_at, row.user.id))
-    } else {
-        None
-    };
-    Ok(ApiJson(ProfilePage {
-        items: rows.into_iter().map(Into::into).collect(),
-        next_cursor,
-    }))
+    Ok(ApiJson(list_page(rows, limit)))
 }
 
 /// `PATCH /users/me` — edit name, bio, location and website.

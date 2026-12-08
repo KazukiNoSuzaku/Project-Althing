@@ -36,7 +36,8 @@ export function RightRail() {
 
       <section aria-labelledby="rail-follow" className={clsx(onExplore ? "pt-[22px]" : "mt-6 border-t border-line pt-5")}>
         <h2 id="rail-follow" className="label text-muted">
-          Who to follow
+          {/* Explore has its own "Who to follow"; landmarks need distinct names. */}
+          {onExplore ? "More to follow" : "Who to follow"}
         </h2>
         <WhoToFollowCompact limit={3} />
       </section>

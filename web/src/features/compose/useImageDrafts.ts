@@ -23,6 +23,11 @@ export interface DraftImage {
 
 let nextKey = 1;
 
+/** Frees a local preview; restored images use their server URL instead. */
+function revoke(preview: string) {
+  if (preview.startsWith("blob:")) URL.revokeObjectURL(preview);
+}
+
 /**
  * Downscales large photos in the browser with the Rust/WASM module before
  * uploading (a 12 MP phone photo goes from ~4 MB to a few hundred KB). This
@@ -48,14 +53,25 @@ export async function shrinkForUpload(file: File): Promise<Blob> {
   }
 }
 
-/** Images attached to one post of a draft. Uploads start as soon as they're added. */
-export function useImageDrafts(onReject: (message: string) => void) {
-  const [images, setImages] = useState<DraftImage[]>([]);
+/**
+ * Images attached to one post of a draft. Uploads start as soon as they're
+ * added. `initial` restores already-uploaded images from a saved draft.
+ */
+export function useImageDrafts(onReject: (message: string) => void, initial?: { media: MediaView; alt: string }[]) {
+  const [images, setImages] = useState<DraftImage[]>(() =>
+    (initial ?? []).map(({ media, alt }) => ({
+      key: `img-${nextKey++}`,
+      preview: media.feed_url,
+      status: "ready" as const,
+      media,
+      alt,
+    })),
+  );
   const imagesRef = useRef(images);
   imagesRef.current = images;
 
   // Free object URLs when the composer goes away.
-  useEffect(() => () => imagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview)), []);
+  useEffect(() => () => imagesRef.current.forEach((image) => revoke(image.preview)), []);
 
   const update = (key: string, change: Partial<DraftImage>) =>
     setImages((current) => current.map((image) => (image.key === key ? { ...image, ...change } : image)));
@@ -104,7 +120,7 @@ export function useImageDrafts(onReject: (message: string) => void) {
   const remove = useCallback((key: string) => {
     setImages((current) => {
       const image = current.find((i) => i.key === key);
-      if (image) URL.revokeObjectURL(image.preview);
+      if (image) revoke(image.preview);
       return current.filter((i) => i.key !== key);
     });
     files.current.delete(key);
@@ -121,7 +137,7 @@ export function useImageDrafts(onReject: (message: string) => void) {
   const setAlt = useCallback((key: string, alt: string) => update(key, { alt }), []);
 
   const clear = useCallback(() => {
-    imagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
+    imagesRef.current.forEach((image) => revoke(image.preview));
     files.current.clear();
     setImages([]);
   }, []);

@@ -192,6 +192,28 @@ pub fn extract_hashtags(text: &str) -> Vec<String> {
     found
 }
 
+/// Longest link that gets a preview.
+pub const MAX_LINK_CHARS: usize = 2048;
+
+/// The first `http(s)://` link in `text`, as the frontend links it: up to
+/// whitespace or `<`, without sentence punctuation stuck to its end.
+#[must_use]
+pub fn extract_first_link(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let start = match (lower.find("https://"), lower.find("http://")) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b)?,
+    };
+    let rest = &text[start..];
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == '<')
+        .unwrap_or(rest.len());
+    let link =
+        rest[..end].trim_end_matches(['.', ',', '!', '?', ';', ':', '\'', '"', ')', ']', '>']);
+    let scheme_only = link.ends_with("://");
+    (!scheme_only && link.len() <= MAX_LINK_CHARS).then(|| link.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +271,24 @@ mod tests {
     fn caps_mentions() {
         let text: String = (0..15).map(|i| format!("@user{i:02} ")).collect();
         assert_eq!(extract_mentions(&text).len(), MAX_MENTIONS_PER_POST);
+    }
+
+    #[test]
+    fn finds_the_first_link() {
+        assert_eq!(
+            extract_first_link("Read this: https://example.com/a?b=1. And http://two.example")
+                .as_deref(),
+            Some("https://example.com/a?b=1")
+        );
+        assert_eq!(
+            extract_first_link("(see HTTP://Example.com/x)").as_deref(),
+            Some("HTTP://Example.com/x")
+        );
+        assert_eq!(extract_first_link("nothing here, example.com"), None);
+        assert_eq!(extract_first_link("just https://"), None);
+        assert_eq!(
+            extract_first_link("a <https://x.example/p>").as_deref(),
+            Some("https://x.example/p")
+        );
     }
 }

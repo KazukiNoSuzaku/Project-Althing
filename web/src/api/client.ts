@@ -65,8 +65,21 @@ import type { SignupRequest } from "./generated/SignupRequest";
 import type { UnreadCount } from "./generated/UnreadCount";
 import type { UpdateProfileRequest } from "./generated/UpdateProfileRequest";
 import type { UsernameAvailability } from "./generated/UsernameAvailability";
+import type { LinkPreviewView } from "./generated/LinkPreviewView";
+import type { MutedWordList } from "./generated/MutedWordList";
+import type { MutedWordView } from "./generated/MutedWordView";
+import type { ReplyPolicyView } from "./generated/ReplyPolicyView";
+import type { ReportReasonView } from "./generated/ReportReasonView";
+import type { ReportRequest } from "./generated/ReportRequest";
 
 export type {
+  CreatePostsRequest,
+  LinkPreviewView,
+  MutedWordList,
+  MutedWordView,
+  ReplyPolicyView,
+  ReportReasonView,
+  ReportRequest,
   AccountSuggestion,
   AuthorView,
   HashtagView,
@@ -211,6 +224,9 @@ export const api = {
   unfollow: (username: string) => request<ProfileView>("DELETE", `/users/${enc(username)}/follow`),
   block: (username: string) => request<ProfileView>("POST", `/users/${enc(username)}/block`),
   unblock: (username: string) => request<ProfileView>("DELETE", `/users/${enc(username)}/block`),
+  mute: (username: string) => request<ProfileView>("POST", `/users/${enc(username)}/mute`),
+  unmute: (username: string) => request<ProfileView>("DELETE", `/users/${enc(username)}/mute`),
+  mutedAccounts: (cursor?: string | null) => request<ProfilePage>("GET", `/users/me/muted${pageQuery(cursor)}`),
   followList: (username: string, kind: FollowListKind, cursor?: string | null) =>
     request<ProfilePage>("GET", `/users/${enc(username)}/${kind}${pageQuery(cursor)}`),
 
@@ -231,6 +247,14 @@ export const api = {
   bookmarks: (cursor?: string | null) => request<PostPage>("GET", `/bookmarks${pageQuery(cursor)}`),
   react: (id: string, reaction: Reaction, on: boolean) =>
     request<EngagementView>(on ? "POST" : "DELETE", `/posts/${enc(id)}/${reaction}`),
+
+  linkPreview: (url: string) => request<LinkPreviewView | null>("GET", `/link-preview?url=${enc(url)}`),
+
+  // safety
+  mutedWords: () => request<MutedWordList>("GET", "/settings/muted-words"),
+  muteWord: (word: string) => request<MutedWordList>("POST", "/settings/muted-words", { word }),
+  unmuteWord: (word: string) => request<void>("DELETE", `/settings/muted-words/${enc(word)}`),
+  report: (body: ReportRequest) => request<void>("POST", "/reports", body),
 
   // stories
   stories: () => request<StoryTray>("GET", "/stories"),

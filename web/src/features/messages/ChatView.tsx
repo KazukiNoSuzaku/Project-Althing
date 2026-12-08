@@ -32,6 +32,7 @@ import {
   type PendingMessage,
 } from "./queries";
 import { buildRows } from "./rows";
+import { openModal } from "../../lib/dialog";
 
 const MAX_CHARS = 2000;
 
@@ -319,7 +320,7 @@ function RenameDialog({ conversation, onClose }: { conversation: ConversationVie
   const ref = useRef<HTMLDialogElement>(null);
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(conversation.title);
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => openModal(ref.current), []);
   const rename = useMutation({
     mutationFn: () => api.renameConversation(conversation.id, title),
     onSuccess: (updated) => {
@@ -350,7 +351,7 @@ function RenameDialog({ conversation, onClose }: { conversation: ConversationVie
         </h2>
         <p className="mt-2 text-[15px] text-muted">Everyone in the group will see the new name.</p>
         <input
-          autoFocus
+          data-autofocus
           value={title}
           maxLength={50}
           onChange={(event) => setTitle(event.target.value)}
