@@ -7,7 +7,7 @@ import { profileQueryKey } from "../auth/session";
 /** Every post list lives under ["posts", …] so one invalidation refreshes them all. */
 export const postKeys = {
   all: ["posts"] as const,
-  feed: (kind: "latest" | "following") => ["posts", "feed", kind] as const,
+  feed: (kind: "latest" | "following" | "for-you") => ["posts", "feed", kind] as const,
   timeline: (username: string, tab: ProfileTab) => ["posts", "timeline", username.toLowerCase(), tab] as const,
   thread: (id: string) => ["posts", "thread", id] as const,
   bookmarks: ["posts", "bookmarks"] as const,
@@ -16,9 +16,16 @@ export const postKeys = {
 export const followListKey = (username: string, kind: FollowListKind) =>
   ["follows", username.toLowerCase(), kind] as const;
 
-/** After writing or deleting: refetch post lists and the author's post count. */
+/**
+ * After writing or deleting: refetch post lists and the author's post count.
+ * For You is left alone: refetching it would rank it again and reshuffle the
+ * feed being read (it refreshes on the next visit, or pull to refresh).
+ */
 export function refreshAfterPostChange(queryClient: QueryClient, username: string) {
-  void queryClient.invalidateQueries({ queryKey: postKeys.all });
+  void queryClient.invalidateQueries({
+    queryKey: postKeys.all,
+    predicate: (query) => query.queryKey[2] !== "for-you",
+  });
   void queryClient.invalidateQueries({ queryKey: profileQueryKey(username) });
 }
 

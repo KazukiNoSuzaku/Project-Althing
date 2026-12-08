@@ -15,8 +15,13 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[[bench]]
+name = "fanout"
+harness = false
 
 [lints]
 workspace = true

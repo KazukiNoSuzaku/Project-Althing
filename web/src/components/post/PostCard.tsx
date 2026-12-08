@@ -1,9 +1,9 @@
 import clsx from "clsx";
-import { Bookmark, Heart, Link2, MessageCircle, PenLine, Repeat2, Share, Trash2 } from "lucide-react";
+import { Bookmark, Hash, Heart, Link2, MessageCircle, PenLine, Repeat2, Share, Sparkles, Trash2 } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { postPath, type PostView, type RepostedBy } from "../../api/client";
+import { postPath, type FeedReason, type PostView, type RepostedBy } from "../../api/client";
 import { useMe } from "../../features/auth/session";
 import { useCompose } from "../../features/compose/ComposeProvider";
 import { useReaction } from "../../features/posts/engagement";
@@ -21,6 +21,8 @@ interface PostCardProps {
   post: PostView;
   /** Shown above the post when it's in a feed because someone reposted it. */
   repostedBy?: RepostedBy | null;
+  /** In For You: why a post from outside your network is shown. */
+  reason?: FeedReason | null;
   /** Draw the thread line into this post from the one above. */
   connectTop?: boolean;
   /** Draw the thread line down to the next post (and drop the divider). */
@@ -30,7 +32,7 @@ interface PostCardProps {
 }
 
 /** A post in a list. The whole card opens the post; links and buttons inside it work on their own. */
-export function PostCard({ post, repostedBy, connectTop, connectBottom, hideReplyContext }: PostCardProps) {
+export function PostCard({ post, repostedBy, reason, connectTop, connectBottom, hideReplyContext }: PostCardProps) {
   const navigate = useNavigate();
   const react = useReaction();
 
@@ -59,6 +61,7 @@ export function PostCard({ post, repostedBy, connectTop, connectBottom, hideRepl
           {repostedBy.display_name} reposted
         </Link>
       )}
+      {!repostedBy && reason && <ReasonLine reason={reason} />}
       <div className="flex gap-3">
         <div className="relative flex flex-col items-center">
           {connectTop && <span aria-hidden className="absolute -top-3 h-2 w-0.5 bg-line-strong" />}
@@ -91,6 +94,35 @@ export function PostCard({ post, repostedBy, connectTop, connectBottom, hideRepl
         </div>
       </div>
     </article>
+  );
+}
+
+const reasonLineClass =
+  "mb-1 ml-[26px] flex w-fit items-center gap-2 text-[13px] font-medium text-muted hover:underline underline-offset-4";
+
+/** Why For You shows a post from outside your network. */
+function ReasonLine({ reason }: { reason: FeedReason }) {
+  if (reason.kind === "liked_by" && reason.username) {
+    return (
+      <Link to={`/${reason.username}`} className={reasonLineClass}>
+        <Heart className="size-4" strokeWidth={2} />
+        Liked by @{reason.username}
+      </Link>
+    );
+  }
+  if (reason.kind === "topic" && reason.tag) {
+    return (
+      <Link to={`/explore?q=${encodeURIComponent(`#${reason.tag}`)}`} className={reasonLineClass}>
+        <Hash className="size-4" strokeWidth={2} />
+        Popular in #{reason.tag}
+      </Link>
+    );
+  }
+  return (
+    <p className={clsx(reasonLineClass, "hover:no-underline")}>
+      <Sparkles className="size-4" strokeWidth={2} />
+      Popular on Althing
+    </p>
   );
 }
 

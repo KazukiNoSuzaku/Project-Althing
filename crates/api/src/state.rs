@@ -10,6 +10,7 @@ use althing_storage::Db;
 use crate::{
     discovery::{Discovery, DiscoveryError},
     dto::ServerEvent,
+    foryou::ForYouState,
     media_store::MediaStore,
 };
 
@@ -45,6 +46,7 @@ struct Inner {
     media: MediaStore,
     hub: RealtimeHub,
     discovery: Discovery,
+    for_you: ForYouState,
     started_at: Instant,
 }
 
@@ -59,9 +61,16 @@ impl AppState {
                 config,
                 hub: Hub::new(CONNECTION_BUFFER),
                 discovery,
+                for_you: ForYouState::default(),
                 started_at: Instant::now(),
             }),
         })
+    }
+
+    /// Ranked For You sessions.
+    #[must_use]
+    pub fn for_you(&self) -> &ForYouState {
+        &self.inner.for_you
     }
 
     /// Search and analytics.

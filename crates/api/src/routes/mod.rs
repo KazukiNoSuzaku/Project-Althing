@@ -5,6 +5,7 @@ mod messages;
 mod notifications;
 mod posts;
 mod realtime;
+mod stories;
 mod users;
 
 use axum::{
@@ -27,6 +28,7 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(notifications::router())
         .merge(messages::router())
         .merge(discovery::router())
+        .merge(stories::router())
         .merge(realtime::router())
 }
 
@@ -40,7 +42,7 @@ async fn read_upload(multipart: &mut Multipart) -> Result<Bytes, ApiError> {
     Err(ApiError::BadRequest("No image was uploaded.".into()))
 }
 
-fn multipart_error(error: MultipartError) -> ApiError {
+pub(crate) fn multipart_error(error: MultipartError) -> ApiError {
     if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         ApiError::PayloadTooLarge
     } else {

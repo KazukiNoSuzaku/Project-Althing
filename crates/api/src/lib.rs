@@ -6,6 +6,7 @@ pub mod discovery;
 pub mod dispatcher;
 mod dto;
 mod error;
+pub mod foryou;
 mod media_store;
 mod middleware;
 mod routes;
@@ -51,6 +52,22 @@ pub async fn run_maintenance(state: &AppState) {
         Ok(0) => {}
         Ok(count) => tracing::info!(count, "deleted processed outbox events"),
         Err(error) => tracing::warn!(%error, "outbox cleanup failed"),
+    }
+}
+
+/// Deletes expired stories and their images. Reads already hide expired
+/// stories; this reclaims the space. Run every minute or so.
+pub async fn expire_stories(state: &AppState, now: i64) {
+    match state.db().stories().delete_expired(now).await {
+        Ok(paths) => {
+            if !paths.is_empty() {
+                tracing::info!(count = paths.len(), "deleted expired stories");
+            }
+            for path in paths {
+                state.media().remove(&path).await;
+            }
+        }
+        Err(error) => tracing::warn!(%error, "story expiry failed"),
     }
 }
 

@@ -37,7 +37,7 @@ pub const MIN_DAILY_USES: i64 = 3;
 pub const MIN_SCORE: f64 = 2.0;
 
 /// The tables a snapshot consists of, and their columns.
-const TABLES: [(&str, &str); 3] = [
+const TABLES: [(&str, &str); 4] = [
     (
         "posts",
         "id VARCHAR NOT NULL, author_id VARCHAR NOT NULL, created_at BIGINT NOT NULL, is_reply BOOLEAN NOT NULL",
@@ -50,7 +50,14 @@ const TABLES: [(&str, &str); 3] = [
         "follows",
         "follower_id VARCHAR NOT NULL, followee_id VARCHAR NOT NULL",
     ),
+    (
+        "likes",
+        "user_id VARCHAR NOT NULL, post_id VARCHAR NOT NULL, created_at BIGINT NOT NULL",
+    ),
 ];
+
+/// How far back likes and posts count towards someone's interests.
+pub const INTEREST_WINDOW_MS: i64 = 30 * DAY_MS;
 
 /// Tables derived from the snapshot (not exported).
 const DERIVED: &str = "
@@ -80,6 +87,9 @@ pub struct SnapshotInfo {
     pub posts: u64,
     pub hashtag_uses: u64,
     pub follows: u64,
+    /// Likes of the last [`INTEREST_WINDOW_MS`].
+    #[serde(default)]
+    pub likes: u64,
 }
 
 /// A hashtag that's more popular today than usual.
@@ -134,6 +144,31 @@ pub struct HashtagUse {
 pub struct FollowRow {
     pub follower_id: String,
     pub followee_id: String,
+}
+
+pub struct LikeRow {
+    pub user_id: String,
+    pub post_id: String,
+    pub created_at: i64,
+}
+
+/// What someone engages with: authors and hashtags, each weighted from 0
+/// to 1 (relative to their strongest interest).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InterestProfile {
+    pub authors: Vec<(String, f64)>,
+    pub tags: Vec<(String, f64)>,
+}
+
+/// Scales weights so the largest is 1.
+fn normalized(mut weights: Vec<(String, f64)>) -> Vec<(String, f64)> {
+    let max = weights.iter().map(|(_, w)| *w).fold(0.0_f64, f64::max);
+    if max > 0.0 {
+        for (_, weight) in &mut weights {
+            *weight /= max;
+        }
+    }
+    weights
 }
 
 /// The analytics database: in memory, persisted as Parquet snapshots.
@@ -191,11 +226,16 @@ impl Analytics {
         let conn = self.conn()?;
         let mut sql = String::from("BEGIN;");
         for (table, columns) in TABLES {
-            let file = literal(&self.dir.join(format!("{table}.parquet")));
-            sql.push_str(&format!(
-                "CREATE OR REPLACE TABLE {table} ({columns}); \
-                 INSERT INTO {table} SELECT * FROM read_parquet({file});"
-            ));
+            let path = self.dir.join(format!("{table}.parquet"));
+            sql.push_str(&format!("CREATE OR REPLACE TABLE {table} ({columns});"));
+            // A snapshot from an older version may lack a newer table: it
+            // stays empty until the next snapshot.
+            if path.exists() {
+                sql.push_str(&format!(
+                    "INSERT INTO {table} SELECT * FROM read_parquet({});",
+                    literal(&path)
+                ));
+            }
         }
         sql.push_str(DERIVED);
         sql.push_str("COMMIT;");
@@ -235,6 +275,7 @@ impl Analytics {
                 posts: 0,
                 hashtag_uses: 0,
                 follows: 0,
+                likes: 0,
             },
         })
     }
@@ -281,6 +322,44 @@ impl Analytics {
             },
         )?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What `user` engaged with in the [`INTEREST_WINDOW_MS`] before `now`:
+    ///
+    /// * **authors**: whose posts they liked, by how many likes;
+    /// * **tags**: hashtags on posts they liked (1 each) or wrote (2 each).
+    ///
+    /// The strongest few of each, weighted relative to the strongest.
+    pub fn interests(&self, user: &str, now: i64) -> Result<InterestProfile, AnalyticsError> {
+        let since = now - INTEREST_WINDOW_MS;
+        let conn = self.conn()?;
+        let mut authors = conn.prepare(
+            "SELECT p.author_id, count(*)::DOUBLE AS n
+             FROM likes l JOIN posts p ON p.id = l.post_id
+             WHERE l.user_id = ?1 AND l.created_at >= ?2 AND p.author_id <> ?1
+             GROUP BY p.author_id ORDER BY n DESC, p.author_id LIMIT 50",
+        )?;
+        let authors = authors
+            .query_map(params![user, since], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<(String, f64)>, _>>()?;
+        let mut tags = conn.prepare(
+            "SELECT tag, sum(weight) AS w FROM (
+                 SELECT u.tag, 1.0 AS weight
+                 FROM likes l JOIN hashtag_uses u ON u.post_id = l.post_id
+                 WHERE l.user_id = ?1 AND l.created_at >= ?2
+                 UNION ALL
+                 SELECT u.tag, 2.0 AS weight
+                 FROM posts p JOIN hashtag_uses u ON u.post_id = p.id
+                 WHERE p.author_id = ?1 AND p.created_at >= ?2
+             ) GROUP BY tag ORDER BY w DESC, tag LIMIT 10",
+        )?;
+        let tags = tags
+            .query_map(params![user, since], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<(String, f64)>, _>>()?;
+        Ok(InterestProfile {
+            authors: normalized(authors),
+            tags: normalized(tags),
+        })
     }
 
     /// Accounts followed by the accounts `user` follows ("friends of
@@ -368,6 +447,16 @@ impl Staging {
         Ok(())
     }
 
+    pub fn append_likes(&mut self, rows: &[LikeRow]) -> Result<(), AnalyticsError> {
+        let mut appender = self.conn.appender("stage_likes")?;
+        for row in rows {
+            appender.append_row(params![row.user_id, row.post_id, row.created_at])?;
+        }
+        appender.flush()?;
+        self.counts.likes += rows.len() as u64;
+        Ok(())
+    }
+
     pub fn append_follows(&mut self, rows: &[FollowRow]) -> Result<(), AnalyticsError> {
         let mut appender = self.conn.appender("stage_follows")?;
         for row in rows {
@@ -435,6 +524,7 @@ mod tests {
         posts: Vec<PostRow>,
         uses: Vec<HashtagUse>,
         follows: Vec<FollowRow>,
+        likes: Vec<LikeRow>,
     }
 
     impl Data {
@@ -443,7 +533,17 @@ mod tests {
                 posts: Vec::new(),
                 uses: Vec::new(),
                 follows: Vec::new(),
+                likes: Vec::new(),
             }
+        }
+
+        fn like(&mut self, user: &str, post_index: usize) {
+            let post = &self.posts[post_index];
+            self.likes.push(LikeRow {
+                user_id: user.into(),
+                post_id: post.id.clone(),
+                created_at: post.created_at + 1,
+            });
         }
 
         fn post(&mut self, author: &str, tag: &str, hours_ago: i64) {
@@ -474,6 +574,7 @@ mod tests {
             staging.append_posts(&self.posts).expect("posts");
             staging.append_hashtag_uses(&self.uses).expect("uses");
             staging.append_follows(&self.follows).expect("follows");
+            staging.append_likes(&self.likes).expect("likes");
             staging.finish(NOW).expect("finish")
         }
     }
@@ -542,6 +643,41 @@ mod tests {
         // Nobody followed yet: popular accounts only.
         let fresh = analytics.suggested_accounts("new", 1).expect("suggest");
         assert_eq!(fresh[0].user_id, "star");
+    }
+
+    #[test]
+    fn interests_come_from_likes_and_own_posts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let analytics = Arc::new(Analytics::open(dir.path()).expect("open"));
+        let mut data = Data::new();
+        data.post("ada", "rust", 2); // 0
+        data.post("ada", "rust", 3); // 1
+        data.post("bob", "coffee", 4); // 2
+        data.post("me", "design", 5); // 3: my own post
+        data.like("me", 0);
+        data.like("me", 1);
+        data.like("me", 2);
+        data.like("someone", 2);
+        data.load(&analytics);
+
+        let profile = analytics.interests("me", NOW).expect("interests");
+        assert_eq!(
+            profile.authors,
+            [("ada".to_owned(), 1.0), ("bob".to_owned(), 0.5)]
+        );
+        // rust 2 likes, design 2 (own post), coffee 1.
+        assert_eq!(
+            profile.tags,
+            [
+                ("design".to_owned(), 1.0),
+                ("rust".to_owned(), 1.0),
+                ("coffee".to_owned(), 0.5)
+            ]
+        );
+        assert_eq!(
+            analytics.interests("nobody", NOW).expect("interests"),
+            InterestProfile::default()
+        );
     }
 
     #[test]

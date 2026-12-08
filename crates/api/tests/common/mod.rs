@@ -189,8 +189,27 @@ impl TestApp {
 
     /// Uploads `bytes` as a multipart `file` field.
     pub async fn upload(&self, uri: &str, cookie: &str, bytes: &[u8]) -> TestResponse {
+        self.upload_with(uri, cookie, bytes, &[]).await
+    }
+
+    /// Uploads `bytes` as a multipart `file` field, plus text `fields`.
+    pub async fn upload_with(
+        &self,
+        uri: &str,
+        cookie: &str,
+        bytes: &[u8],
+        fields: &[(&str, &str)],
+    ) -> TestResponse {
         const BOUNDARY: &str = "althing-test-boundary";
         let mut body = Vec::new();
+        for (name, value) in fields {
+            body.extend_from_slice(
+                format!(
+                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
         body.extend_from_slice(
             format!(
                 "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload\"\r\n\

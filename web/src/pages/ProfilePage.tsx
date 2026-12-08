@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import clsx from "clsx";
 import { ArrowLeft, Ban, Bookmark, CalendarDays, Link2, Mail, MapPin } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -18,6 +19,8 @@ import { messageKeys } from "../features/messages/queries";
 import { applyProfileUpdate, postKeys } from "../features/posts/queries";
 import { EditProfileDialog } from "../features/profile/EditProfileDialog";
 import { FollowButton } from "../features/social/FollowButton";
+import { useUserStories } from "../features/stories/queries";
+import { StoryViewer } from "../features/stories/StoryViewer";
 import { compactNumber } from "../lib/time";
 
 const TABS = [
@@ -143,6 +146,34 @@ function ProfileTopBar({ title, subtitle }: { title: string; subtitle?: string }
   );
 }
 
+/** The profile photo; with live stories, framed and tappable to watch them. */
+function ProfileAvatar({ profile }: { profile: ProfileView }) {
+  const stories = useUserStories(profile.username);
+  const [viewing, setViewing] = useState(false);
+  const group = stories.data;
+  const avatar = <Avatar user={profile} className="aspect-square w-full rounded-lg border-4 border-bg text-7xl" />;
+  return (
+    <div className="-mt-[11%] w-[23%] max-w-[132px] min-w-[84px]">
+      {group ? (
+        <button
+          type="button"
+          onClick={() => setViewing(true)}
+          aria-label={`View ${profile.display_name}'s story`}
+          className={clsx(
+            "block w-full rounded-lg transition-transform duration-150 active:scale-[0.98]",
+            group.all_seen ? "outline-1 outline-line-strong" : "outline-[3px] outline-accent",
+          )}
+        >
+          {avatar}
+        </button>
+      ) : (
+        avatar
+      )}
+      {viewing && group && <StoryViewer groups={[group]} start={0} onClose={() => setViewing(false)} />}
+    </div>
+  );
+}
+
 const joinedFormat = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 
 function ProfileHeader({ profile, isMe, action }: { profile: ProfileView; isMe: boolean; action: React.ReactNode }) {
@@ -155,10 +186,7 @@ function ProfileHeader({ profile, isMe, action }: { profile: ProfileView; isMe: 
       </div>
       <div className="px-4 sm:px-6">
         <div className="flex items-end justify-between gap-4">
-          <Avatar
-            user={profile}
-            className="-mt-[11%] aspect-square w-[23%] max-w-[132px] min-w-[84px] rounded-lg border-4 border-bg text-7xl"
-          />
+          <ProfileAvatar profile={profile} />
           <div className="pb-1">{action}</div>
         </div>
         <div className="mt-4">

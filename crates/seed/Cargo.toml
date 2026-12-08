@@ -13,8 +13,10 @@ path = "src/main.rs"
 [dependencies]
 althing-api.workspace = true
 althing-domain.workspace = true
+althing-media = { workspace = true, features = ["encode"] }
 althing-storage.workspace = true
 anyhow.workspace = true
+image.workspace = true
 rand = "0.8"
 rand_distr = "0.4"
 tokio.workspace = true

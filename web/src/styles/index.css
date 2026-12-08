@@ -341,3 +341,11 @@ dialog[open] {
     scroll-behavior: auto !important;
   }
 }
+
+/* Horizontal rows that scroll by swipe or trackpad, without a scrollbar. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

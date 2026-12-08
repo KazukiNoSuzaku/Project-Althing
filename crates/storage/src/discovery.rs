@@ -61,6 +61,15 @@ pub struct HashtagUse {
     pub created_at: i64,
 }
 
+/// A like, for the analytics snapshot.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct LikeRow {
+    pub id: String,
+    pub user_id: String,
+    pub post_id: String,
+    pub created_at: i64,
+}
+
 /// A follow, for the analytics snapshot.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FollowRow {
@@ -350,6 +359,24 @@ impl Discovery<'_> {
         Ok(sqlx::query_as(
             "SELECT id, author_id, created_at, reply_to_id IS NOT NULL AS is_reply \
              FROM posts WHERE id > ? AND deleted_at IS NULL ORDER BY id LIMIT ?",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(self.db.read())
+        .await?)
+    }
+
+    /// Likes with IDs after `after` (pass a [`ulid_floor`] to start at a
+    /// point in time), oldest first: a range scan of the likes' ID index.
+    ///
+    /// [`ulid_floor`]: althing_domain::ids::ulid_floor
+    pub async fn export_likes(
+        &self,
+        after: &str,
+        limit: u32,
+    ) -> Result<Vec<LikeRow>, StorageError> {
+        Ok(sqlx::query_as(
+            "SELECT id, user_id, post_id, created_at FROM likes WHERE id > ? ORDER BY id LIMIT ?",
         )
         .bind(after)
         .bind(limit)

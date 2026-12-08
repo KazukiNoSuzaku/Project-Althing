@@ -10,7 +10,7 @@ use althing_media::{MAX_UPLOAD_BYTES, ProcessedImage};
 use althing_storage::{
     engagement::{ReactError, Reaction},
     media::NewMedia,
-    posts::{CreatePostError, DeletePostError, NewPost, Timeline},
+    posts::{CreatePostError, DeletePostError, NewPost, PostRecord, Timeline},
 };
 use axum::{
     Router,
@@ -19,13 +19,18 @@ use axum::{
     routing::{get, post},
 };
 
+use std::collections::HashMap;
+
+use althing_ranking::Reason;
+
 use crate::{
     ApiError, AppState,
     auth::{AuthUser, MaybeAuthUser},
     dto::{
-        ApiJson, ApiQuery, CreatePostsRequest, CreatedPosts, EngagementView, MediaView, PageQuery,
-        PostPage, ThreadView,
+        ApiJson, ApiQuery, CreatePostsRequest, CreatedPosts, EngagementView, FeedItem, FeedReason,
+        FeedReasonKind, MediaView, PageQuery, PostPage, ThreadView,
     },
+    foryou,
     routes::read_upload,
 };
 
@@ -44,6 +49,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/users/{username}/posts", get(user_posts))
         .route("/feed/following", get(following_feed))
         .route("/feed/latest", get(latest_feed))
+        .route("/feed/for-you", get(for_you_feed))
 }
 
 /// `POST /media` — upload one image for a post (multipart `file` field).
@@ -299,6 +305,94 @@ pub(super) async fn page(
     Ok(ApiJson(PostPage {
         items: page.entries.into_iter().map(Into::into).collect(),
         next_cursor: page.next_cursor,
+    }))
+}
+
+/// `GET /feed/for-you?cursor=` — ranked posts from your network and
+/// beyond. The cursor is `session:offset`; without one, a new session is
+/// ranked (pull to refresh).
+async fn for_you_feed(
+    State(state): State<AppState>,
+    AuthUser { user }: AuthUser,
+    ApiQuery(query): ApiQuery<PageQuery>,
+) -> Result<ApiJson<PostPage>, ApiError> {
+    let limit = query.limit() as usize;
+    let parsed = query.cursor.as_deref().and_then(|cursor| {
+        let (session, offset) = cursor.split_once(':')?;
+        Some((session.to_owned(), offset.parse::<usize>().ok()?))
+    });
+    let (session, offset) = match parsed {
+        Some((id, offset)) => match state.for_you().session(&user.id, &id) {
+            Some(session) => (session, offset),
+            // Expired: rank again, and carry on from about the same depth.
+            None => (foryou::build(&state, &user.id).await?, offset),
+        },
+        None => (foryou::build(&state, &user.id).await?, 0),
+    };
+
+    let slice = session.items.get(offset..).unwrap_or_default();
+    let slice = &slice[..slice.len().min(limit)];
+    let ids: Vec<String> = slice.iter().map(|r| r.post_id.clone()).collect();
+    // Loaded now: drops what was deleted or blocked since ranking.
+    let mut posts: HashMap<String, PostRecord> = state
+        .db()
+        .posts()
+        .get_many(&user.id, &ids)
+        .await?
+        .into_iter()
+        .filter(|post| post.deleted_at.is_none())
+        .map(|post| (post.id.clone(), post))
+        .collect();
+
+    let liker_ids: Vec<String> = slice
+        .iter()
+        .filter_map(|r| match &r.reason {
+            Some(Reason::LikedBy(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    let likers: HashMap<String, String> = state
+        .db()
+        .graph()
+        .listed(&user.id, &liker_ids)
+        .await?
+        .into_iter()
+        .map(|listed| (listed.user.id, listed.user.username))
+        .collect();
+
+    let items = slice
+        .iter()
+        .filter_map(|ranked| {
+            let post = posts.remove(&ranked.post_id)?;
+            let reason = match &ranked.reason {
+                None => None,
+                Some(Reason::LikedBy(id)) => Some(FeedReason {
+                    kind: FeedReasonKind::LikedBy,
+                    username: likers.get(id).cloned(),
+                    tag: None,
+                }),
+                Some(Reason::Topic(tag)) => Some(FeedReason {
+                    kind: FeedReasonKind::Topic,
+                    username: None,
+                    tag: Some(tag.clone()),
+                }),
+                Some(Reason::Popular) => Some(FeedReason {
+                    kind: FeedReasonKind::Popular,
+                    username: None,
+                    tag: None,
+                }),
+            };
+            Some(FeedItem {
+                post: post.into(),
+                reposted_by: None,
+                reason,
+            })
+        })
+        .collect();
+    let next = offset + slice.len();
+    Ok(ApiJson(PostPage {
+        items,
+        next_cursor: (next < session.items.len()).then(|| format!("{}:{next}", session.id)),
     }))
 }
 

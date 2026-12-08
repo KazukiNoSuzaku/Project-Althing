@@ -48,8 +48,8 @@ export function PostFeed({
 
   return (
     <div>
-      {items.map(({ post, reposted_by }) => (
-        <PostCard key={`${reposted_by?.username ?? ""}:${post.id}`} post={post} repostedBy={reposted_by} />
+      {items.map(({ post, reposted_by, reason }) => (
+        <PostCard key={`${reposted_by?.username ?? ""}:${post.id}`} post={post} repostedBy={reposted_by} reason={reason} />
       ))}
       <div ref={sentinel} className="grid h-20 place-items-center">
         {isFetchingNextPage && <Spinner className="size-5 text-muted" />}

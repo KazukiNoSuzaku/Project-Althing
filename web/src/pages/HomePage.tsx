@@ -8,6 +8,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Composer } from "../features/compose/Composer";
 import { postKeys } from "../features/posts/queries";
 import { NewPostsPill } from "../features/realtime/NewPostsPill";
+import { StoryTray } from "../features/stories/StoryTray";
 
 const FEED_TABS = [
   { id: "for-you", label: "For you" },
@@ -32,7 +33,8 @@ export function HomePage() {
       <PageHeader title="Home" trailing={import.meta.env.DEV ? <ServerStatus /> : undefined}>
         <HeaderTabs tabs={FEED_TABS} active={tab} onChange={changeTab} />
       </PageHeader>
-      <NewPostsPill feedKey={postKeys.feed(tab === "following" ? "following" : "latest")} />
+      {tab === "following" && <NewPostsPill feedKey={postKeys.feed("following")} />}
+      <StoryTray />
       <div className="hidden sm:block">
         <Composer />
       </div>
@@ -50,10 +52,15 @@ export function HomePage() {
         />
       ) : (
         <PostFeed
-          key="latest"
-          queryKey={postKeys.feed("latest")}
-          fetchPage={api.latestFeed}
-          empty={<EmptyState title="Nothing here yet" description="Be the first to post something." />}
+          key="for-you"
+          queryKey={postKeys.feed("for-you")}
+          fetchPage={api.forYouFeed}
+          empty={
+            <EmptyState
+              title="Nothing to recommend yet"
+              description="Follow a few people and like what you enjoy: For You learns from both."
+            />
+          }
         />
       )}
     </>

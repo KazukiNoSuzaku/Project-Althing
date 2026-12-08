@@ -212,3 +212,23 @@ pub const GROUP_TITLES: &[&str] = &[
     "Book club",
     "Trip planning ✈️",
 ];
+
+/// Story captions (some stories have none).
+pub const STORY_CAPTIONS: &[&str] = &[
+    "",
+    "",
+    "",
+    "golden hour",
+    "Morning light from the studio",
+    "Swatches for the new identity",
+    "Sunday reset",
+    "On the way to the conference",
+    "Can't stop looking at this sky",
+    "Test print #3",
+    "Back home",
+    "Color study, day 12",
+    "View from the 14th floor",
+    "Late night at the office",
+    "This palette though",
+    "First coffee, first commit",
+];

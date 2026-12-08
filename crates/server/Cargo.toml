@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 althing-api.workspace = true
+althing-domain.workspace = true
 althing-storage.workspace = true
 anyhow.workspace = true
 axum.workspace = true

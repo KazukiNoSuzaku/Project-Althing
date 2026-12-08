@@ -9,6 +9,7 @@ mod db;
 pub mod discovery;
 pub mod engagement;
 mod error;
+pub mod foryou;
 pub mod graph;
 pub mod media;
 pub mod messages;
@@ -16,6 +17,7 @@ pub mod notifications;
 pub mod outbox;
 pub mod posts;
 pub mod sessions;
+pub mod stories;
 pub mod users;
 mod writer;
 

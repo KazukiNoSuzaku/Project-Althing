@@ -92,13 +92,16 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Runs housekeeping once an hour (see [`althing_api::run_maintenance`]).
+/// Runs housekeeping once an hour (see [`althing_api::run_maintenance`])
+/// and story expiry once a minute.
 fn spawn_maintenance(state: AppState, mut shutdown: watch::Receiver<()>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(60 * 60));
+        let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
+        let mut minutely = tokio::time::interval(Duration::from_secs(60));
         loop {
             tokio::select! {
-                _ = interval.tick() => althing_api::run_maintenance(&state).await,
+                _ = hourly.tick() => althing_api::run_maintenance(&state).await,
+                _ = minutely.tick() => althing_api::expire_stories(&state, althing_domain::time::now_ms()).await,
                 _ = shutdown.changed() => break,
             }
         }

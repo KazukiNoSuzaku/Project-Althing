@@ -38,6 +38,12 @@ import type { CreatePostsRequest } from "./generated/CreatePostsRequest";
 import type { DraftPost } from "./generated/DraftPost";
 import type { EngagementView } from "./generated/EngagementView";
 import type { FeedItem } from "./generated/FeedItem";
+import type { FeedReason } from "./generated/FeedReason";
+import type { StoryGroup } from "./generated/StoryGroup";
+import type { StoryTray } from "./generated/StoryTray";
+import type { StoryView } from "./generated/StoryView";
+import type { StoryViewerList } from "./generated/StoryViewerList";
+import type { StoryViewerView } from "./generated/StoryViewerView";
 import type { ListedProfile } from "./generated/ListedProfile";
 import type { MediaView } from "./generated/MediaView";
 import type { NewPostView } from "./generated/NewPostView";
@@ -81,6 +87,12 @@ export type {
   DraftPost,
   EngagementView,
   FeedItem,
+  FeedReason,
+  StoryGroup,
+  StoryTray,
+  StoryView,
+  StoryViewerList,
+  StoryViewerView,
   ListedProfile,
   LoginRequest,
   MediaView,
@@ -215,9 +227,23 @@ export const api = {
     request<PostPage>("GET", `/users/${enc(username)}/posts${pageQuery(cursor, { tab })}`),
   latestFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/latest${pageQuery(cursor)}`),
   followingFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/following${pageQuery(cursor)}`),
+  forYouFeed: (cursor?: string | null) => request<PostPage>("GET", `/feed/for-you${pageQuery(cursor)}`),
   bookmarks: (cursor?: string | null) => request<PostPage>("GET", `/bookmarks${pageQuery(cursor)}`),
   react: (id: string, reaction: Reaction, on: boolean) =>
     request<EngagementView>(on ? "POST" : "DELETE", `/posts/${enc(id)}/${reaction}`),
+
+  // stories
+  stories: () => request<StoryTray>("GET", "/stories"),
+  userStories: (username: string) => request<StoryGroup | null>("GET", `/users/${enc(username)}/stories`),
+  createStory: (image: Blob, caption: string) => {
+    const form = new FormData();
+    form.append("file", image, "story");
+    form.append("caption", caption);
+    return request<StoryGroup>("POST", "/stories", form);
+  },
+  viewStory: (id: string) => request<void>("POST", `/stories/${enc(id)}/view`),
+  storyViewers: (id: string) => request<StoryViewerList>("GET", `/stories/${enc(id)}/viewers`),
+  deleteStory: (id: string) => request<void>("DELETE", `/stories/${enc(id)}`),
 
   // notifications
   notifications: (filter: NotificationFilter, cursor?: string | null) =>

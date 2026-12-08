@@ -15,8 +15,10 @@ use std::{
     time::Duration,
 };
 
-use althing_analytics::{Analytics, FollowRow, HashtagUse, PostRow, Trend};
-use althing_domain::time::now_ms;
+use althing_analytics::{
+    Analytics, FollowRow, HashtagUse, INTEREST_WINDOW_MS, LikeRow, PostRow, Trend,
+};
+use althing_domain::{ids::ulid_floor, time::now_ms};
 use althing_search::{IndexedPost, IndexedUser, SearchIndex};
 use althing_storage::{
     StorageError,
@@ -390,6 +392,27 @@ pub async fn snapshot(state: &AppState) -> Result<(), DiscoveryError> {
         .await?;
     }
 
+    // Likes of the interest window only: a range scan of the like IDs.
+    let mut after = ulid_floor(taken_at - INTEREST_WINDOW_MS);
+    loop {
+        let rows = db.export_likes(&after, PAGE).await?;
+        let Some(last) = rows.last() else { break };
+        after.clone_from(&last.id);
+        let rows: Vec<LikeRow> = rows
+            .into_iter()
+            .map(|r| LikeRow {
+                user_id: r.user_id,
+                post_id: r.post_id,
+                created_at: r.created_at,
+            })
+            .collect();
+        staging = blocking(move || {
+            staging.append_likes(&rows)?;
+            Ok(staging)
+        })
+        .await?;
+    }
+
     let (info, trends) = blocking(move || {
         let info = staging.finish(taken_at)?;
         let trends = analytics.trending(taken_at, TRENDS_CACHED)?;
@@ -403,6 +426,7 @@ pub async fn snapshot(state: &AppState) -> Result<(), DiscoveryError> {
         posts = info.posts,
         hashtag_uses = info.hashtag_uses,
         follows = info.follows,
+        likes = info.likes,
         elapsed = ?started.elapsed(),
         "took an analytics snapshot"
     );

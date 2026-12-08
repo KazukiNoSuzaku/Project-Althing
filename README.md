@@ -54,7 +54,9 @@ as `demo` to see a full following feed, a busy notifications page (the
 seed queues recent activity on demo's posts as outbox events; the server turns
 them into notifications when it starts) and an inbox: about twenty
 conversations, two groups (one of them 600 messages long), a few unread chats
-and three message requests. A few hashtags spike in the last day, so Explore
+and three message requests. About thirty of the people demo follows have live
+stories (demo has watched some), and demo has two of their own, with 40
+viewers each. A few hashtags spike in the last day, so Explore
 has something trending. At the end the tool prints the
 follower distribution and the following-feed latency it measured.
 
@@ -70,6 +72,8 @@ them at startup (the search index for 60k posts takes under a second).
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace            # also regenerates web/src/api/generated (TypeScript types)
+cargo bench -p althing-ranking    # For You ranking (see docs/BENCHMARKS.md)
+cargo bench -p althing-storage    # fan-out on read vs fan-out on write
 (cd web && pnpm typecheck && pnpm build)
 ```
 
@@ -82,6 +86,7 @@ crates/media     image decoding, cropping and WebP encoding (shared with the bro
 crates/realtime  in-memory hub: a broadcast channel per online user (presence)
 crates/search    Tantivy search: posts and people, typo-tolerant, as you type
 crates/analytics DuckDB analytics: Parquet snapshots, trending hashtags, who to follow
+crates/ranking   For You ranking: score, diversify (pure, benchmarked)
 crates/api       Axum routes, auth and sessions, middleware, error mapping,
                  WebSocket endpoint, outbox dispatcher, search indexer
 crates/wasm      Rust compiled to WebAssembly: image preparation in the browser
@@ -90,5 +95,5 @@ crates/seed      `althing-seed`: generates a large, realistic dataset
 migrations/      SQL migrations (embedded into the binary)
 scripts/         build helpers (WASM build)
 web/             React frontend
-docs/            architecture, roadmap, architecture decision records
+docs/            architecture, roadmap, benchmarks, architecture decision records
 ```

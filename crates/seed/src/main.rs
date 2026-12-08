@@ -380,6 +380,19 @@ async fn main() -> Result<()> {
     let message_count = seed_messages(&db, &mut rng, &user_ids, &demo_follows, now).await?;
     report("messages", message_count, phase.elapsed());
 
+    // ---------------------------------------------------------------- stories
+    let phase = Instant::now();
+    let story_count = seed_stories(
+        &db,
+        &mut rng,
+        &args.data_dir.join("media"),
+        &user_ids,
+        &demo_follows,
+        now,
+    )
+    .await?;
+    report("stories", story_count, phase.elapsed());
+
     // ------------------------------------------------------------- hashtags
     // Posts were bulk-inserted without their hashtags; extract them now
     // (the server would otherwise do it at its first start).
@@ -673,6 +686,192 @@ async fn seed_messages(
     )
     .await?;
     Ok(total)
+}
+
+/// Live stories: about thirty of the accounts `demo` follows have posted in
+/// the last day (demo has already watched some), and so has `demo`, with a
+/// crowd of viewers. Images are generated gradients, encoded like uploads.
+async fn seed_stories(
+    db: &Db,
+    rng: &mut StdRng,
+    media_dir: &std::path::Path,
+    user_ids: &[String],
+    demo_follows: &[usize],
+    now: i64,
+) -> Result<usize> {
+    const HOUR_MS: i64 = 60 * 60 * 1000;
+    let story_dir = media_dir.join("stories");
+    std::fs::create_dir_all(&story_dir)?;
+
+    // (author, created_at, palette, caption) for each story.
+    let mut authors: Vec<usize> = demo_follows.to_vec();
+    authors.shuffle(rng);
+    authors.truncate(30);
+    let mut plans = Vec::new();
+    for &author in &authors {
+        let count = *[1, 1, 1, 2, 2, 3].choose(rng).unwrap_or(&1);
+        let mut at = now - rng.gen_range(2 * HOUR_MS..23 * HOUR_MS);
+        for _ in 0..count {
+            plans.push((author, at));
+            at = (at + rng.gen_range(10 * 60_000..3 * HOUR_MS)).min(now - 60_000);
+        }
+    }
+    plans.push((0, now - 5 * HOUR_MS));
+    plans.push((0, now - 90 * 60_000));
+
+    let jobs: Vec<(String, u64, &str)> = plans
+        .iter()
+        .map(|&(_, at)| {
+            (
+                ulid_at(rng, at),
+                rng.r#gen(),
+                text::STORY_CAPTIONS.choose(rng).copied().unwrap_or(""),
+            )
+        })
+        .collect();
+    // Encoding is the slow part: spread it over the cores.
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    let images: Vec<althing_media::StoryImage> = std::thread::scope(|scope| {
+        let chunk = jobs.len().div_ceil(threads);
+        let handles: Vec<_> = jobs
+            .chunks(chunk.max(1))
+            .map(|jobs| {
+                scope.spawn(move || {
+                    jobs.iter()
+                        .map(|(_, seed, _)| story_image(*seed))
+                        .collect::<Result<Vec<_>>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("story encoder panicked"))
+            .collect::<Result<Vec<Vec<_>>>>()
+            .map(|chunks| chunks.into_iter().flatten().collect())
+    })?;
+
+    let mut stories = Vec::with_capacity(plans.len());
+    let mut views = Vec::new();
+    // Demo has watched about a third of the accounts in their tray.
+    let watched: HashSet<usize> = authors
+        .iter()
+        .copied()
+        .filter(|_| rng.gen_bool(0.35))
+        .collect();
+    for (((author, at), (id, _, caption)), image) in plans.iter().zip(&jobs).zip(images) {
+        let path = format!("stories/{id}.{}", althing_media::ProcessedImage::EXTENSION);
+        std::fs::write(media_dir.join(&path), &image.image.bytes)?;
+        stories.push(vec![
+            SqlValue::from(id.as_str()),
+            user_ids[*author].as_str().into(),
+            path.into(),
+            i64::from(image.image.width).into(),
+            i64::from(image.image.height).into(),
+            image.blurhash.into(),
+            (*caption).into(),
+            (*at).into(),
+            (at + 24 * HOUR_MS).into(),
+        ]);
+        let audience = if *author == 0 {
+            40
+        } else {
+            rng.gen_range(3..25)
+        };
+        let mut seen_by = HashSet::new();
+        if *author != 0 && watched.contains(author) {
+            seen_by.insert(0);
+        }
+        while seen_by.len() < audience {
+            let viewer = rng.gen_range(1..user_ids.len());
+            if viewer != *author {
+                seen_by.insert(viewer);
+            }
+        }
+        for viewer in seen_by {
+            views.push(vec![
+                SqlValue::from(id.as_str()),
+                user_ids[viewer].as_str().into(),
+                rng.gen_range(*at..now).into(),
+            ]);
+        }
+    }
+    let count = stories.len();
+    db.bulk_insert(
+        "stories",
+        &[
+            "id",
+            "author_id",
+            "image_path",
+            "width",
+            "height",
+            "blurhash",
+            "caption",
+            "created_at",
+            "expires_at",
+        ],
+        stories,
+    )
+    .await?;
+    db.bulk_insert(
+        "story_views",
+        &["story_id", "viewer_id", "viewed_at"],
+        views,
+    )
+    .await?;
+    Ok(count)
+}
+
+/// A 9:16 abstract image: a diagonal gradient between two colors from a
+/// palette, a soft disc and a band of fine stripes, plus a little grain.
+fn story_image(seed: u64) -> Result<althing_media::StoryImage> {
+    const W: u32 = 720;
+    const H: u32 = 1280;
+    const PALETTES: &[([u8; 3], [u8; 3], [u8; 3])] = &[
+        ([238, 75, 0], [255, 196, 120], [255, 244, 230]),
+        ([18, 38, 74], [62, 120, 178], [236, 196, 120]),
+        ([24, 24, 27], [82, 82, 91], [238, 75, 0]),
+        ([16, 72, 60], [134, 188, 150], [244, 236, 214]),
+        ([94, 36, 92], [232, 120, 120], [255, 214, 170]),
+        ([230, 226, 216], [196, 186, 168], [30, 30, 30]),
+        ([10, 30, 60], [240, 120, 60], [255, 230, 200]),
+        ([60, 20, 20], [200, 70, 40], [250, 210, 120]),
+    ];
+    let mut rng = StdRng::seed_from_u64(seed);
+    let (a, b, accent) = PALETTES[rng.gen_range(0..PALETTES.len())];
+    let angle: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+    let (dx, dy) = (angle.cos(), angle.sin());
+    let (cx, cy) = (
+        rng.gen_range(0.2..0.8) * f64::from(W),
+        rng.gen_range(0.2..0.7) * f64::from(H),
+    );
+    let radius = rng.gen_range(0.18..0.38) * f64::from(W);
+    let band = rng.gen_range(0.55..0.85) * f64::from(H);
+    let mix = |x: u8, y: u8, t: f64| (f64::from(x) + (f64::from(y) - f64::from(x)) * t) as u8;
+
+    let mut grain = StdRng::seed_from_u64(seed ^ 0xA5A5);
+    let buffer = image::RgbImage::from_fn(W, H, |x, y| {
+        let (fx, fy) = (f64::from(x), f64::from(y));
+        let t = (((fx / f64::from(W) - 0.5) * dx + (fy / f64::from(H) - 0.5) * dy) + 0.5)
+            .clamp(0.0, 1.0);
+        let mut px = [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+        let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+        let disc = (1.0 - (d - radius) / 3.0).clamp(0.0, 1.0) * 0.92;
+        let stripe = if fy > band && fy < band + 120.0 && (y / 6) % 2 == 0 {
+            0.35
+        } else {
+            0.0
+        };
+        let cover = f64::max(disc, stripe);
+        for (channel, value) in px.iter_mut().enumerate() {
+            let shaded = mix(*value, accent[channel], cover);
+            let noise: i16 = grain.gen_range(-6..=6);
+            *value = (i16::from(shaded) + noise).clamp(0, 255) as u8;
+        }
+        image::Rgb(px)
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(buffer).write_to(&mut png, image::ImageFormat::Png)?;
+    Ok(althing_media::process_story_image(png.get_ref())?)
 }
 
 /// A post index skewed towards the most recent ones (log-uniform distance),

@@ -30,7 +30,8 @@ One Rust binary (Tokio + Axum)
 | `realtime` | In-memory hub: one broadcast channel per online user, shared by their open tabs; who is online | — |
 | `search` | Tantivy indexes of posts and people; query building (every word, typos, prefixes), ranking, commits that record their outbox position | — |
 | `analytics` | In-memory DuckDB loaded from snapshots, Parquet export and reload, trending hashtags, suggested accounts | — |
-| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware, WebSocket endpoint, outbox dispatcher, search indexer, analytics snapshots | `domain`, `storage`, `media`, `realtime`, `search`, `analytics` |
+| `ranking` | The For You ranking pipeline: score candidates, merge duplicates, diversify. Pure: no I/O. | — |
+| `api` | Axum routers, auth and sessions, extractors, request and response types (exported to TypeScript), error mapping, middleware, WebSocket endpoint, outbox dispatcher, search indexer, analytics snapshots | `domain`, `storage`, `media`, `realtime`, `search`, `analytics`, `ranking` |
 | `server` | Configuration, logging, wiring everything together, background jobs, shutdown | all |
 | `wasm` | The `media` crate's decode and crop code compiled to WebAssembly for the browser (without the native WebP encoder) | `media` |
 | `seed` | `althing-seed`: generates a large dataset with a power-law social graph | `api`, `storage` |
@@ -183,6 +184,85 @@ every 10 min: SQLite ──(keyset pages, DuckDB appender)──► staging tabl
   most telling one shown as "Followed by …". Popular accounts fill the
   rest. Results come from a snapshot, so the API removes anyone followed
   or blocked since.
+
+## For You
+
+The For You feed is built in three steps when a session starts. A session
+starts on the first request without a cursor, or on pull to refresh. The
+steps are gather, rank and page.
+
+1. **Gather** about 400 to 1,000 candidates from four sources. Each source is a
+   bounded index scan over the last few days.
+
+   | Source | What it finds | Limit |
+   | --- | --- | --- |
+   | In network | Top-level posts from accounts you follow (3 days) | 400 |
+   | Social proof | Posts that accounts you follow liked (2 days) | 300, with how many liked it and who |
+   | Popular | The most engaged posts (2 days; 14 days on a quiet instance) | 200 |
+   | Topical | Recent posts in your top five hashtags | 30 per tag |
+
+   The popular list is the same for everyone, so it is cached for a minute.
+   One query loads features for the merged ID set: counts, media, author and
+   hashtags. The same query also drops your own posts, replies, deleted posts,
+   posts you have already liked, and authors you have blocked or who have
+   blocked you.
+
+2. **Interests** come from the DuckDB snapshot. The snapshot holds 30 days of
+   likes, alongside posts, follows and hashtags.
+   - **Author affinity** is the share of your likes that went to each author.
+   - **Topic weights** count hashtags on posts you liked and on posts you
+     wrote. Your own posts count double.
+
+   Both are normalized to 0–1. A new account has no interests yet and simply
+   gets the other signals.
+
+3. **Rank** (`crates/ranking`, which has no I/O and runs in about 0.5 ms for
+   1,000 candidates; see [BENCHMARKS.md](BENCHMARKS.md)):
+   - `quality = (0.5 + ln(1 + likes + 2·reposts + 1.5·replies)) · 0.5^(age / 24h)`
+   - `relevance = 1 + 1.2·affinity + 1.0·social + 0.8·topic + 0.6·in_network + 0.15·media`
+   - `score = quality × relevance`
+
+   Then a greedy **diversify** pass picks each next post by its score times
+   `0.55^k`, where *k* is the number of that author's posts already picked.
+   Two rules apply:
+   - The same author never appears twice in a row.
+   - At most three recommendations appear in a row while followed posts
+     remain.
+
+   Each recommendation keeps one **reason**, shown above the post: "Liked by
+   @x", "Popular in #tag" or "Popular on Althing".
+
+**Sessions.** Scores change every minute, so a ranked feed has no natural
+cursor.
+- Each session's 300 ranked IDs are kept in memory for 30 minutes, one session
+  per viewer. The cursor is `session:offset`, so scrolling never repeats or
+  skips a post.
+- Posts are loaded fresh for each page, which drops anything deleted since
+  ranking.
+- When a client refetches its loaded pages, page 1 starts a new session.
+  Within a minute of that, a cursor from the old session continues in the new
+  one, so the pages still fit together.
+- The web client doesn't refetch For You after posting or deleting. That would
+  reshuffle the feed being read.
+
+## Stories
+
+- **Posting.** A story is one photo with an optional caption of up to 200
+  characters. It is re-encoded like other uploads: fit within 1,920 px, WebP,
+  with a blurhash. It is live for 24 hours, and you can have at most 30 live
+  stories.
+- **Expiry is enforced twice.** Every read filters `expires_at > now`, so an
+  expired story disappears on time. A job runs every minute to delete expired
+  rows and their files. Views go with them by `ON DELETE CASCADE`.
+- **Tray order.** The tray shows your own stories first, then the people you
+  follow. Groups with unseen stories come before groups you've watched, and
+  each part is ordered most recent first.
+- **Views and blocks.** A view is recorded once per person (`INSERT OR IGNORE`)
+  and never for the author. Only the author can list who watched. Blocks hide
+  stories in both directions.
+- **Viewer.** The client snapshots the groups when the viewer opens, so the
+  order doesn't jump while you watch. It marks each story seen as it appears.
+  When the viewer closes, the client refetches the tray.
 
 ## Authentication and security
 - **Passwords:** Argon2id with the OWASP-recommended parameters, hashed on Tokio's blocking pool. Logging in to an unknown account still runs a full hash, so response timing doesn't reveal which usernames exist.

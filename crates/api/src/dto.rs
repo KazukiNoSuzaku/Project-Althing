@@ -15,6 +15,7 @@ use althing_storage::{
     },
     notifications::{NotificationActor, NotificationKind as Kind, NotificationRecord},
     posts::{FeedEntry, PostRecord, Thread},
+    stories::{StoryRecord, StoryViewer},
     users::UserRecord,
 };
 use axum::{
@@ -333,12 +334,35 @@ pub struct FeedItem {
     pub post: PostView,
     /// Set when the post is shown because someone reposted it.
     pub reposted_by: Option<RepostedBy>,
+    /// In For You: why a post from outside your network is shown.
+    pub reason: Option<FeedReason>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum FeedReasonKind {
+    /// Accounts you follow liked it (`username` is one of them).
+    LikedBy,
+    /// It's about a topic you engage with (`tag`).
+    Topic,
+    /// It's popular right now.
+    Popular,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct FeedReason {
+    pub kind: FeedReasonKind,
+    pub username: Option<String>,
+    pub tag: Option<String>,
 }
 
 impl From<FeedEntry> for FeedItem {
     fn from(entry: FeedEntry) -> Self {
         Self {
             post: entry.post.into(),
+            reason: None,
             reposted_by: entry.reposted_by.map(|r| RepostedBy {
                 username: r.username,
                 display_name: r.display_name,
@@ -982,6 +1006,122 @@ pub struct AccountSuggestion {
 #[ts(export)]
 pub struct AccountSuggestionList {
     pub items: Vec<AccountSuggestion>,
+}
+
+// ---------------------------------------------------------------- stories
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct StoryView {
+    pub id: String,
+    pub image_url: String,
+    pub width: u32,
+    pub height: u32,
+    pub blurhash: String,
+    pub caption: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number")]
+    pub expires_at: i64,
+    /// You've seen it (always `true` for your own).
+    pub seen: bool,
+    /// How many people have seen it; only for your own stories.
+    #[ts(type = "number | null")]
+    pub view_count: Option<i64>,
+}
+
+impl StoryView {
+    pub(crate) fn new(record: &StoryRecord, own: bool) -> Self {
+        Self {
+            id: record.id.clone(),
+            image_url: format!("/media/{}", record.image_path),
+            width: u32::try_from(record.width).unwrap_or(0),
+            height: u32::try_from(record.height).unwrap_or(0),
+            blurhash: record.blurhash.clone(),
+            caption: record.caption.clone(),
+            created_at: record.created_at,
+            expires_at: record.expires_at,
+            seen: own || record.seen,
+            view_count: own.then_some(record.view_count),
+        }
+    }
+}
+
+/// One person's live stories, oldest first.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct StoryGroup {
+    pub author: AuthorView,
+    pub stories: Vec<StoryView>,
+    /// Every story in the group has been seen.
+    pub all_seen: bool,
+}
+
+impl StoryGroup {
+    /// Groups records (sorted by author, then time) by author.
+    pub(crate) fn group(records: &[StoryRecord], viewer: &str) -> Vec<Self> {
+        let mut groups: Vec<Self> = Vec::new();
+        for record in records {
+            let own = record.author_id == viewer;
+            let story = StoryView::new(record, own);
+            match groups.last_mut() {
+                Some(group) if group.author.id == record.author_id => group.stories.push(story),
+                _ => groups.push(Self {
+                    author: AuthorView {
+                        id: record.author_id.clone(),
+                        username: record.author_username.clone(),
+                        display_name: record.author_display_name.clone(),
+                        avatar_url: media_url(record.author_avatar_path.clone()),
+                    },
+                    stories: vec![story],
+                    all_seen: false,
+                }),
+            }
+        }
+        for group in &mut groups {
+            group.all_seen = group.stories.iter().all(|s| s.seen);
+        }
+        groups
+    }
+
+    pub(crate) fn latest_at(&self) -> i64 {
+        self.stories.last().map_or(0, |s| s.created_at)
+    }
+}
+
+/// The story tray: your own first, then unseen, then seen; most recent first.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct StoryTray {
+    pub items: Vec<StoryGroup>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct StoryViewerView {
+    pub user: AuthorView,
+    #[ts(type = "number")]
+    pub viewed_at: i64,
+}
+
+impl From<StoryViewer> for StoryViewerView {
+    fn from(viewer: StoryViewer) -> Self {
+        Self {
+            user: AuthorView {
+                id: viewer.id,
+                username: viewer.username,
+                display_name: viewer.display_name,
+                avatar_url: media_url(viewer.avatar_path),
+            },
+            viewed_at: viewer.viewed_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct StoryViewerList {
+    pub items: Vec<StoryViewerView>,
 }
 
 // ---------------------------------------------------------------- realtime

@@ -28,7 +28,7 @@ let nextKey = 1;
  * uploading (a 12 MP phone photo goes from ~4 MB to a few hundred KB). This
  * also strips EXIF data, including location, before it leaves the device.
  */
-async function shrinkForUpload(file: File): Promise<Blob> {
+export async function shrinkForUpload(file: File): Promise<Blob> {
   try {
     const bitmap = await createImageBitmap(file);
     const { width, height } = bitmap;

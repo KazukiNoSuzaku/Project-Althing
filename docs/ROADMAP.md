@@ -84,9 +84,9 @@ Goal: a running Rust server and React app shell, with the infrastructure every l
 - [x] UI: Explore page, search as you type, trends in the right rail
 
 ## Phase 7: For You and Stories
-- [ ] Ranking pipeline: gather candidates → score → diversify; interest signals from DuckDB
-- [ ] Stories: 24-hour expiry task, viewer lists, full-screen viewer UI
-- [ ] Criterion benchmarks of ranking; comparison of fan-out on read and fan-out on write
+- [x] Ranking pipeline: gather candidates → score → diversify; interest signals from DuckDB
+- [x] Stories: 24-hour expiry task, viewer lists, full-screen viewer UI
+- [x] Criterion benchmarks of ranking; comparison of fan-out on read and fan-out on write ([BENCHMARKS.md](BENCHMARKS.md))
 
 ## Phase 8: Polish
 - [ ] Keyboard shortcuts, accessibility audit (axe), focus management
