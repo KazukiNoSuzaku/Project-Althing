@@ -27,6 +27,14 @@ fn next_ulid() -> Ulid {
         .unwrap_or_else(|_| Ulid::new())
 }
 
+/// The smallest ULID string of millisecond `ms`: every ID created at or
+/// after that moment sorts at or above it. For time-bounded range scans
+/// over ID-ordered indexes ("posts from the last two days").
+#[must_use]
+pub fn ulid_floor(ms: i64) -> String {
+    Ulid::from_parts(u64::try_from(ms).unwrap_or(0), 0).to_string()
+}
+
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*

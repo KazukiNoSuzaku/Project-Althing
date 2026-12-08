@@ -116,6 +116,29 @@ pub fn process_post_image(input: &[u8]) -> Result<PostImage, MediaError> {
     })
 }
 
+/// Longest edge of a story image (a phone screen, 1080×1920, at most).
+pub const STORY_EDGE: u32 = 1920;
+
+/// A story photo: one variant and its blurhash.
+#[cfg(feature = "encode")]
+#[derive(Debug)]
+pub struct StoryImage {
+    pub image: ProcessedImage,
+    pub blurhash: String,
+}
+
+/// Validates and re-encodes a story photo, keeping its aspect ratio (the
+/// viewer letterboxes what isn't 9:16).
+#[cfg(feature = "encode")]
+pub fn process_story_image(input: &[u8]) -> Result<StoryImage, MediaError> {
+    let image = fit_within(&decode(input)?, STORY_EDGE);
+    let blurhash = blurhash_of(&image)?;
+    Ok(StoryImage {
+        image: encode_webp(&image)?,
+        blurhash,
+    })
+}
+
 /// Scales `image` down so its longest edge is at most `edge` pixels.
 #[cfg(feature = "encode")]
 fn fit_within(image: &DynamicImage, edge: u32) -> DynamicImage {

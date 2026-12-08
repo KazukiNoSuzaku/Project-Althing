@@ -7,6 +7,7 @@
 pub mod ids;
 pub mod message;
 pub mod post;
+pub mod story;
 pub mod time;
 pub mod user;
 pub mod validation;
