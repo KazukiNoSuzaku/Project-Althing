@@ -7,7 +7,11 @@
 //! from our own media: hotlinking them would tell other sites who reads
 //! which posts.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use althing_domain::{ids::MediaId, time::now_ms};
 use althing_media::ProcessedImage;
@@ -25,12 +29,16 @@ const BACKFILL_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Links fetched per background batch, and at once.
 const BATCH: u32 = 16;
 const PARALLEL: usize = 4;
-/// A failed link is tried again (on request) after this long.
+/// A failed link is tried again after this long.
 const RETRY_FAILED_MS: i64 = 24 * 60 * 60 * 1000;
 
 pub struct LinkPreviews {
     fetcher: Fetcher,
     wake: Notify,
+    /// One lock per URL being fetched, so the composer and the background
+    /// worker never fetch the same page at once (the second save would
+    /// delete the image the first one stored).
+    in_flight: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl LinkPreviews {
@@ -41,7 +49,29 @@ impl LinkPreviews {
                 ..FetchConfig::default()
             })?,
             wake: Notify::new(),
+            in_flight: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The lock for `url`, created if nobody holds one.
+    fn lock_for(&self, url: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(locks.entry(url.to_owned()).or_default())
+    }
+
+    /// Drops `url`'s lock once nobody else is waiting on it.
+    fn release(&self, url: &str, lock: Arc<tokio::sync::Mutex<()>>) {
+        let mut locks = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The map's reference plus ours: no one else wants it.
+        if Arc::strong_count(&lock) <= 2 {
+            locks.remove(url);
+        }
     }
 
     /// New posts have links to fetch.
@@ -79,7 +109,7 @@ pub async fn process_pending(state: &AppState) -> Result<usize, StorageError> {
     let urls = state
         .db()
         .links()
-        .pending(BACKFILL_WINDOW_MS, BATCH)
+        .pending(BACKFILL_WINDOW_MS, RETRY_FAILED_MS, BATCH)
         .await?;
     let count = urls.len();
     let mut tasks = tokio::task::JoinSet::new();
@@ -118,8 +148,29 @@ pub async fn preview(
     fetch_and_store(state, url).await
 }
 
-/// Fetches `url`'s preview and stores the outcome, success or not.
+/// Fetches `url`'s preview and stores the outcome, success or not. If
+/// another fetch of the same URL is running, waits for it and uses its
+/// result instead.
 async fn fetch_and_store(
+    state: &AppState,
+    url: &str,
+) -> Result<Option<LinkPreviewRecord>, StorageError> {
+    let started = now_ms();
+    let lock = state.links().lock_for(url);
+    let result = {
+        let _guard = lock.lock().await;
+        match state.db().links().get(url).await? {
+            // Fetched (or found unusable) while we waited.
+            Some(StoredPreview::Ok(record)) => Ok(Some(record)),
+            Some(StoredPreview::Failed { fetched_at }) if fetched_at >= started => Ok(None),
+            _ => fetch_and_store_now(state, url).await,
+        }
+    };
+    state.links().release(url, lock);
+    result
+}
+
+async fn fetch_and_store_now(
     state: &AppState,
     url: &str,
 ) -> Result<Option<LinkPreviewRecord>, StorageError> {

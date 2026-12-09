@@ -157,3 +157,120 @@ async fn private_addresses_are_never_fetched() {
         assert!(response.json().is_null(), "{url} must not be fetched");
     }
 }
+
+/// A page that fails its first `failures` requests, and counts them all.
+async fn flaky_site(failures: usize) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&hits);
+    let png = sample_png(1200, 630);
+    let app = Router::new()
+        .route(
+            "/page",
+            get(move || {
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n < failures {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            [(header::CONTENT_TYPE, "text/html")],
+                            "",
+                        )
+                            .into_response();
+                    }
+                    // Slow enough that two fetches would overlap.
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    (
+                        [(header::CONTENT_TYPE, "text/html")],
+                        r#"<html><head><meta property="og:title" content="Back up">
+                           <meta property="og:image" content="/card.png"></head></html>"#,
+                    )
+                        .into_response()
+                }
+            }),
+        )
+        .route(
+            "/card.png",
+            get(move || {
+                let png = png.clone();
+                async move { ([(header::CONTENT_TYPE, "image/png")], png) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (format!("http://{address}"), hits)
+}
+
+use axum::response::IntoResponse;
+
+#[tokio::test]
+async fn a_failed_composer_fetch_is_retried_once_the_post_is_published() {
+    let (base, _) = flaky_site(1).await;
+    let app = TestApp::new().await;
+    let cookie = app.signup("writer").await;
+    let link = format!("{base}/page");
+
+    // While writing: the site is down.
+    let early = app
+        .get(&format!("/api/v1/link-preview?url={link}"), Some(&cookie))
+        .await;
+    assert_eq!(early.status, StatusCode::OK);
+    assert!(early.json().is_null());
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let created = app
+        .json(
+            Method::POST,
+            "/api/v1/posts",
+            Some(&cookie),
+            Some(json!({ "posts": [{ "body": format!("Read {link}") }] })),
+        )
+        .await;
+    let id = created.json()["posts"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    // The worker tries again, once.
+    assert_eq!(
+        links::process_pending(&app.state).await.expect("process"),
+        1
+    );
+    assert_eq!(
+        links::process_pending(&app.state).await.expect("process"),
+        0
+    );
+    let thread = app
+        .get(&format!("/api/v1/posts/{id}"), Some(&cookie))
+        .await
+        .json();
+    assert_eq!(thread["post"]["link_preview"]["title"], "Back up");
+}
+
+#[tokio::test]
+async fn one_url_is_fetched_once_at_a_time() {
+    let (base, hits) = flaky_site(0).await;
+    let app = TestApp::new().await;
+    let link = format!("{base}/page");
+
+    let (a, b) = tokio::join!(
+        links::preview(&app.state, &link),
+        links::preview(&app.state, &link)
+    );
+    let (a, b) = (a.expect("a").expect("card"), b.expect("b").expect("card"));
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "fetched once"
+    );
+    // Both got the same stored image, and it's still there.
+    assert_eq!(a.image_path, b.image_path);
+    let path = a.image_path.expect("image");
+    assert!(app.media_dir.join(&path).exists(), "{path}");
+}

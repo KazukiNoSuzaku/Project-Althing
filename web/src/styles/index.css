@@ -261,11 +261,13 @@ body {
     }
   }
 
-  /* Text link: a faint hairline at rest, the ink line on hover. */
+  /* Text link: a faint hairline at rest (so links aren't told apart by
+     colour alone, without striping every #tag in a feed), the ink line on
+     hover. */
   .link {
     color: var(--accent-ink);
     text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+    text-decoration-color: color-mix(in oklab, currentColor 20%, transparent);
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
     transition: text-decoration-color 150ms var(--ease-out);
@@ -378,4 +380,16 @@ dialog[open] {
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* While offline, the banner sits above the phone tab bar: toasts go above it. */
+@media (width < 40rem) {
+  :root[data-offline] .toasts {
+    bottom: calc(7.75rem + env(safe-area-inset-bottom));
+  }
+}
+
+.avatar-initials::before {
+  content: attr(data-initials);
+  content: attr(data-initials) / "";
 }

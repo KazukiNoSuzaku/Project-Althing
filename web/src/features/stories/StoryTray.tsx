@@ -62,7 +62,7 @@ export function StoryTray() {
               group={mine}
               user={me.profile}
               onClick={mine ? () => setViewing({ groups: items, start: 0 }) : pick}
-              ariaLabel={mine ? "View your story" : "Add to your story"}
+              ariaLabel={mine ? "Your story, view" : "Your story, add"}
             />
             <button
               type="button"
@@ -80,7 +80,7 @@ export function StoryTray() {
                 group={group}
                 user={group.author}
                 onClick={() => setViewing({ groups: items, start: items.indexOf(group) })}
-                ariaLabel={`${group.author.display_name}'s story${group.all_seen ? "" : ", new"}`}
+                ariaLabel={`${group.author.username}, ${group.author.display_name}'s story${group.all_seen ? "" : ", new"}`}
               />
             </li>
           ))}

@@ -8,7 +8,7 @@ import { useToast } from "../../components/ui/Toaster";
 import { useOnline } from "../../lib/useOnline";
 import { useMe } from "../auth/session";
 import { refreshAfterPostChange } from "../posts/queries";
-import { saveDraft, type Draft } from "./drafts";
+import { returnDraft, type Draft } from "./drafts";
 
 /** How long "Undo" is offered before a post is sent. */
 export const UNDO_MS = 5000;
@@ -19,9 +19,8 @@ interface OutboxEntry {
   /** Also the request's `client_id`: resending after an unclear failure can't post twice. */
   id: string;
   request: CreatePostsRequest;
-  /** To give the text back on undo or a refusal. */
+  /** To give the text back on undo or a refusal (in the compose dialog). */
   draft: Draft;
-  draftKey: string;
   replyTo: PostView | null;
   quote: PostView | null;
   sendAt: number;
@@ -94,7 +93,7 @@ export function OutboxProvider({ children }: { children: ReactNode }) {
 
   const giveBack = useCallback(
     (entry: OutboxEntry) => {
-      saveDraft(userId, entry.draftKey, entry.draft);
+      returnDraft(userId, entry.draft, entry);
       reopen.current({ replyTo: entry.replyTo ?? undefined, quote: entry.quote ?? undefined });
     },
     [userId],
@@ -122,7 +121,7 @@ export function OutboxProvider({ children }: { children: ReactNode }) {
         } else {
           // Refused (deleted parent, replies limited, a bad image…): keep the words.
           remove(entry.id);
-          saveDraft(userId, entry.draftKey, entry.draft);
+          returnDraft(userId, entry.draft, entry);
           const reason = error instanceof ApiError ? error.message : "Couldn't post.";
           toast(`${reason} Your post was saved as a draft.`, "error", { label: "Edit", onClick: () => giveBack(entry) }, 8000);
         }
@@ -171,13 +170,21 @@ export function OutboxProvider({ children }: { children: ReactNode }) {
 
   const waiting = entries.length;
 
+  // Lets the toasts make room for the banner on a phone.
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-offline", !online);
+    return () => document.documentElement.removeAttribute("data-offline");
+  }, [online]);
+
   return (
     <OutboxContext.Provider value={{ send, setReopen }}>
       {children}
       {!online && (
         <div
           role="status"
-          className="fixed top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-sm bg-fg px-3.5 py-2 text-[13px] font-medium text-bg"
+          // On a phone: bottom left, above the tab bar and beside the compose
+          // button (clear of page titles; toasts move up). Top centre otherwise.
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-50 flex items-center gap-2 rounded-sm bg-fg px-3.5 py-2 text-[13px] font-medium text-bg sm:top-3 sm:bottom-auto sm:left-1/2 sm:-translate-x-1/2"
         >
           <CloudOff className="size-4" strokeWidth={2} />
           Offline

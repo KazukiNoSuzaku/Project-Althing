@@ -90,22 +90,42 @@ impl WordFilter {
 }
 
 /// Lowercase runs of letters, digits and `_` (`'` inside a word counts as
-/// part of it: "don't").
+/// part of it: "don't"). A trailing `++` or `#` stays on its word when no
+/// letter follows, so "C++" and "C#" are words of their own rather than
+/// "c" (muting `c++` shouldn't hide every "C", nor muting `c` "C++").
 fn tokens(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
         let inner_apostrophe = (c == '\'' || c == '’')
             && !current.is_empty()
-            && chars.peek().is_some_and(|next| next.is_alphanumeric());
+            && next.is_some_and(char::is_alphanumeric);
         if inner_apostrophe {
             current.push('\'');
         } else if c.is_alphanumeric() || c == '_' {
             current.extend(c.to_lowercase());
+        } else if (c == '+' || c == '#') && !current.is_empty() {
+            let run = chars[i..]
+                .iter()
+                .take_while(|&&c| c == '+' || c == '#')
+                .count();
+            let suffix: String = chars[i..i + run].iter().collect();
+            let after = chars.get(i + run).copied();
+            if (suffix == "++" || suffix == "#")
+                && !after.is_some_and(|a| a.is_alphanumeric() || a == '_')
+            {
+                current.extend(&chars[i..i + run]);
+                i += run - 1;
+            }
+            tokens.push(std::mem::take(&mut current));
         } else if !current.is_empty() {
             tokens.push(std::mem::take(&mut current));
         }
+        i += 1;
     }
     if !current.is_empty() {
         tokens.push(current);
@@ -227,6 +247,23 @@ mod tests {
         assert_eq!(filter.find("Don’t do it").as_deref(), Some("don't"));
         assert_eq!(filter.find("don t"), None);
         assert_eq!(WordFilter::new::<&str>(&[]).find("anything"), None);
+    }
+
+    #[test]
+    fn languages_with_symbols_are_words_of_their_own() {
+        let filter = WordFilter::new(&["c++", "c#"]);
+        assert_eq!(filter.find("Writing C++ today").as_deref(), Some("c++"));
+        assert_eq!(filter.find("I like C#.").as_deref(), Some("c#"));
+        assert_eq!(filter.find("Plan C, then"), None);
+        assert_eq!(filter.find("c+d"), None);
+        let c = WordFilter::new(&["c"]);
+        assert_eq!(c.find("Writing C++ today"), None);
+        assert_eq!(c.find("plan c!").as_deref(), Some("c"));
+        // Not a suffix: "rust+go", "rust#1" still contain "rust".
+        let rust = WordFilter::new(&["rust"]);
+        assert_eq!(rust.find("rust+go").as_deref(), Some("rust"));
+        assert_eq!(rust.find("rust#1").as_deref(), Some("rust"));
+        assert_eq!(rust.find("rust+ more").as_deref(), Some("rust"));
     }
 
     #[test]

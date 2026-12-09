@@ -119,16 +119,27 @@ impl Links<'_> {
             .await
     }
 
-    /// Links in posts from the last `window_ms` that have never been
-    /// fetched, newest first.
-    pub async fn pending(&self, window_ms: i64, limit: u32) -> Result<Vec<String>, StorageError> {
+    /// Links in posts from the last `window_ms` that need fetching, newest
+    /// first: never fetched, or failed before the post was published (a
+    /// composer's fetch that timed out shouldn't cost the post its card),
+    /// or failed more than `retry_failed_ms` ago.
+    pub async fn pending(
+        &self,
+        window_ms: i64,
+        retry_failed_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<String>, StorageError> {
+        let now = now_ms();
         Ok(sqlx::query_scalar(
             "SELECT p.link_url FROM posts p \
+             LEFT JOIN link_previews lp ON lp.url = p.link_url \
              WHERE p.link_url IS NOT NULL AND p.id > ? AND p.deleted_at IS NULL \
-               AND NOT EXISTS (SELECT 1 FROM link_previews lp WHERE lp.url = p.link_url) \
+               AND (lp.url IS NULL \
+                    OR (lp.status = 'failed' AND (lp.fetched_at < p.created_at OR lp.fetched_at < ?))) \
              GROUP BY p.link_url ORDER BY MAX(p.id) DESC LIMIT ?",
         )
-        .bind(ulid_floor(now_ms() - window_ms))
+        .bind(ulid_floor(now - window_ms))
+        .bind(now - retry_failed_ms)
         .bind(limit)
         .fetch_all(self.db.read())
         .await?)

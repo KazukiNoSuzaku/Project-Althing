@@ -49,8 +49,9 @@ impl Quota {
 pub struct RateLimits {
     /// Log-in attempts from one IP address (any account).
     pub login_per_ip: Quota,
-    /// Log-in attempts at one account (from anywhere): slows down password
-    /// guessing spread across many addresses.
+    /// Failed log-ins at one account from one IP address. Only failures
+    /// count, and a successful log-in clears them, so someone else guessing
+    /// from their own address can't lock the owner out.
     pub login_per_account: Quota,
     /// Accounts created from one IP address.
     pub signup_per_ip: Quota,
@@ -117,6 +118,31 @@ impl Limiter {
         self.check_at(key, Instant::now())
     }
 
+    /// Whether one more request for `key` would be allowed, without
+    /// counting it.
+    pub fn peek(&self, key: &str) -> Result<(), Duration> {
+        let now = Instant::now();
+        let Quota { burst, period } = self.quota;
+        let tolerance = period.saturating_mul(burst);
+        let Ok(tats) = self.tats.lock() else {
+            return Ok(());
+        };
+        let next = tats.get(key).copied().unwrap_or(now).max(now) + period;
+        let ahead = next - now;
+        if ahead > tolerance {
+            Err(ahead - tolerance)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Forgets `key`: its next request starts with a full bucket.
+    pub fn forget(&self, key: &str) {
+        if let Ok(mut tats) = self.tats.lock() {
+            tats.remove(key);
+        }
+    }
+
     fn check_at(&self, key: &str, now: Instant) -> Result<(), Duration> {
         let Quota { burst, period } = self.quota;
         // How far ahead of now the TAT may run: the whole bucket.
@@ -167,6 +193,12 @@ impl Limiter {
     /// [`Limiter::check`] as an API error.
     pub fn hit(&self, key: &str) -> Result<(), ApiError> {
         self.check(key)
+            .map_err(|retry_after| ApiError::RateLimited { retry_after })
+    }
+
+    /// [`Limiter::peek`] as an API error.
+    pub fn ensure(&self, key: &str) -> Result<(), ApiError> {
+        self.peek(key)
             .map_err(|retry_after| ApiError::RateLimited { retry_after })
     }
 }

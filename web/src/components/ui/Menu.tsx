@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { MoreHorizontal, type LucideIcon } from "lucide-react";
+import { Check, MoreHorizontal, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 export interface MenuItem {
@@ -7,6 +7,8 @@ export interface MenuItem {
   icon: LucideIcon;
   onSelect: () => void;
   danger?: boolean;
+  /** Makes the item one of a set of choices (`menuitemradio`); `true` marks the current one. */
+  checked?: boolean;
 }
 
 /**
@@ -44,7 +46,9 @@ export function Menu({
     };
     document.addEventListener("pointerdown", onPointer);
     // Focus the first item so keyboard users can act straight away.
-    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    const items = root.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]');
+    const checked = root.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    (checked ?? items?.[0])?.focus();
     return () => document.removeEventListener("pointerdown", onPointer);
   }, [open]);
 
@@ -60,7 +64,7 @@ export function Menu({
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const options = [...(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+    const options = [...(root.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? [])];
     const index = options.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === "ArrowDown" ? index + 1 : index - 1;
     options[(next + options.length) % options.length]?.focus();
@@ -90,11 +94,12 @@ export function Menu({
             align === "end" ? "right-0" : "left-0",
           )}
         >
-          {items.map(({ label: itemLabel, icon: Icon, onSelect, danger }) => (
+          {items.map(({ label: itemLabel, icon: Icon, onSelect, danger, checked }) => (
             <button
               key={itemLabel}
               type="button"
-              role="menuitem"
+              role={checked === undefined ? "menuitem" : "menuitemradio"}
+              aria-checked={checked}
               onClick={() => {
                 setOpen(false);
                 onSelect();
@@ -106,6 +111,7 @@ export function Menu({
             >
               <Icon className="size-[18px]" strokeWidth={1.8} />
               {itemLabel}
+              {checked && <Check aria-hidden className="ml-auto size-4 text-accent-ink" strokeWidth={2.2} />}
             </button>
           ))}
         </div>

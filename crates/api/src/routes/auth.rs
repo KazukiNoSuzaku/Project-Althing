@@ -91,14 +91,19 @@ async fn login(
     headers: HeaderMap,
     ApiJson(request): ApiJson<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    // Both limits count every attempt: per address against one machine
-    // trying many accounts, per account against many machines trying one.
+    // Every attempt counts against the address (one machine trying many
+    // accounts). Failures also count against the account *from that
+    // address*: keyed on the account alone, anyone could lock its owner
+    // out with a few wrong passwords.
     state.limits().login_per_ip.hit(&ip)?;
-    state
-        .limits()
-        .login_per_account
-        .hit(&request.login.trim().to_lowercase())?;
     let user = state.db().users().find_by_login(&request.login).await?;
+    // The account, however it was named (username, @username or email).
+    let account = user.as_ref().map_or_else(
+        || request.login.trim().trim_start_matches('@').to_lowercase(),
+        |user| user.id.clone(),
+    );
+    let failures = format!("{account}|{ip}");
+    state.limits().login_per_account.ensure(&failures)?;
     let password_ok = verify_password(
         Password::for_login(request.password),
         user.as_ref().map(|user| user.password_hash.clone()),
@@ -106,8 +111,11 @@ async fn login(
     .await?;
 
     let Some(user) = user.filter(|_| password_ok) else {
+        // Over the limit after this one is caught by the next attempt's check.
+        let _ = state.limits().login_per_account.check(&failures);
         return Err(ApiError::InvalidCredentials);
     };
+    state.limits().login_per_account.forget(&failures);
 
     let cookie = start_session(&state, &user.id, &headers).await?;
     Ok((

@@ -71,6 +71,79 @@ async fn limits_password_guessing_per_account_and_per_address() {
     );
 }
 
+/// A log-in from a given address (the app trusts `X-Forwarded-For`).
+async fn login_from(app: &TestApp, ip: &str, login: &str, password: &str) -> StatusCode {
+    let request = axum::http::Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/auth/login")
+        .header(althing_api::csrf::CSRF_HEADER, "1")
+        .header("x-forwarded-for", ip)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            json!({ "login": login, "password": password }).to_string(),
+        ))
+        .expect("request");
+    app.send(request).await.status
+}
+
+#[tokio::test]
+async fn guessing_from_elsewhere_does_not_lock_the_owner_out() {
+    let app = TestApp::with_config(|config| {
+        config.trust_proxy = true;
+        // Room per address, so what's tested is the per-account limit.
+        config.rate_limits = RateLimits {
+            login_per_ip: Quota::new(10, HOUR),
+            ..tight()
+        };
+    })
+    .await;
+    app.signup("ada").await;
+    let right = "correct horse battery";
+
+    // Someone guesses from their address, naming the account three ways:
+    // it's one account, so the second failure uses up the limit.
+    assert_eq!(
+        login_from(&app, "203.0.113.9", "ada", "x").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_from(&app, "203.0.113.9", "@ada", "y").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_from(&app, "203.0.113.9", "ada@example.com", "z").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    // Ada, from her own address, still gets in.
+    assert_eq!(
+        login_from(&app, "198.51.100.7", "ada", right).await,
+        StatusCode::OK
+    );
+
+    // Only failures count, and logging in clears them.
+    assert_eq!(
+        login_from(&app, "198.51.100.8", "ada", "typo").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_from(&app, "198.51.100.8", "ada", right).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        login_from(&app, "198.51.100.8", "ada", "typo").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_from(&app, "198.51.100.8", "ada", "typo").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_from(&app, "198.51.100.8", "ada", right).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
 #[tokio::test]
 async fn limits_signups_per_address() {
     let app = TestApp::with_limits(tight()).await;
@@ -120,4 +193,35 @@ async fn limits_posting_per_account() {
     assert_eq!(post(ada.clone()).await, StatusCode::TOO_MANY_REQUESTS);
     // Limits are per account.
     assert_eq!(post(bob).await, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn retries_and_invalid_posts_do_not_use_the_quota() {
+    let app = TestApp::with_limits(RateLimits {
+        posts_per_user: Quota::new(2, HOUR),
+        ..RateLimits::unlimited()
+    })
+    .await;
+    let ada = app.signup("ada").await;
+    let post = |body: &'static str, client_id: &'static str| {
+        let (app, ada) = (&app, &ada);
+        async move {
+            app.json(
+                Method::POST,
+                "/api/v1/posts",
+                Some(ada),
+                Some(json!({ "client_id": client_id, "posts": [{ "body": body }] })),
+            )
+            .await
+            .status
+        }
+    };
+    // Refused as invalid: not counted.
+    assert_eq!(post("", "empty-1").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post("one", "first").await, StatusCode::CREATED);
+    assert_eq!(post("two", "second").await, StatusCode::CREATED);
+    // The quota is used up, but a retry of a publish that went through
+    // still gets its posts back.
+    assert_eq!(post("one", "first").await, StatusCode::CREATED);
+    assert_eq!(post("three", "third").await, StatusCode::TOO_MANY_REQUESTS);
 }

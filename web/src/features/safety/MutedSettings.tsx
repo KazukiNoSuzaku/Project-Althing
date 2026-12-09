@@ -39,7 +39,12 @@ export function MutedWords() {
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
+          // Always clickable (a faded button looked broken); empty is explained instead.
           if (word.trim()) add.mutate(word.trim());
+          else {
+            setError("Enter a word or phrase to mute.");
+            document.getElementById("muted-word")?.focus();
+          }
         }}
       >
         <label htmlFor="muted-word" className="sr-only">
@@ -58,7 +63,7 @@ export function MutedWords() {
           aria-describedby={error ? "muted-word-error" : undefined}
           className="h-11 min-w-0 flex-1 rounded-sm border border-line-strong bg-elevated px-3.5 text-[15px] outline-none placeholder:text-faint focus:border-accent"
         />
-        <Button type="submit" variant="secondary" loading={add.isPending} disabled={!word.trim()}>
+        <Button type="submit" variant="secondary" loading={add.isPending}>
           Mute
         </Button>
       </form>

@@ -41,6 +41,11 @@ function Shell() {
   const messages = useMatch({ path: "/messages", end: false });
   const chat = useMatch("/messages/:conversationId");
   const inChat = Boolean(chat && chat.params.conversationId !== "requests");
+  // The floating "New post" button only where there's a feed to add to: on
+  // Settings, a post (which has its own reply box) or a list of people it
+  // only covers content.
+  const { pathname } = useLocation();
+  const composeButton = !/^\/(settings|messages)(\/|$)|\/post\/|\/(followers|following)$/.test(pathname);
   return (
     <div className="mx-auto flex min-h-dvh max-w-[1224px] justify-center">
       <a
@@ -65,7 +70,7 @@ function Shell() {
 
       {!messages && <RightRail />}
       {!inChat && <BottomTabBar />}
-      {!messages && <MobileComposeButton />}
+      {composeButton && <MobileComposeButton />}
       <KeyboardShortcuts />
       <RouteFocus />
     </div>
@@ -208,7 +213,7 @@ function AccountMenu() {
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Account menu"
+        aria-label={`${me.profile.display_name} @${me.profile.username}, account menu`}
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-center gap-3 rounded-sm p-1.5 text-left transition-colors duration-150 hover:bg-surface xl:justify-start xl:px-2"
       >

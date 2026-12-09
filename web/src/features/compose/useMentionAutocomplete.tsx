@@ -143,7 +143,7 @@ export function useMentionAutocomplete({
       id={listId}
       role="listbox"
       aria-label={token?.trigger === "@" ? "People" : "Hashtags"}
-      className="enter absolute top-full left-0 z-30 mt-1 w-72 max-w-full overflow-hidden rounded-lg border border-line bg-elevated p-1"
+      className="enter absolute top-full left-0 z-30 mt-1 max-h-[min(18rem,40dvh)] w-72 max-w-full overflow-y-auto rounded-lg border border-line bg-elevated p-1"
       onMouseDown={(e) => e.preventDefault()}
     >
       {options.map((option, index) => (

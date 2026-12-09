@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, api, type MediaView } from "../../api/client";
 import { prepareImage } from "../../lib/imageWasm";
+import type { DraftMedia } from "./drafts";
 
 export const MAX_IMAGES = 4;
 const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -17,6 +18,8 @@ export interface DraftImage {
   preview: string;
   status: "uploading" | "ready" | "failed";
   media?: MediaView;
+  /** When the upload finished (ms), so a saved draft knows when it expires. */
+  uploadedAt?: number;
   error?: string;
   alt: string;
 }
@@ -57,13 +60,14 @@ export async function shrinkForUpload(file: File): Promise<Blob> {
  * Images attached to one post of a draft. Uploads start as soon as they're
  * added. `initial` restores already-uploaded images from a saved draft.
  */
-export function useImageDrafts(onReject: (message: string) => void, initial?: { media: MediaView; alt: string }[]) {
+export function useImageDrafts(onReject: (message: string) => void, initial?: DraftMedia[]) {
   const [images, setImages] = useState<DraftImage[]>(() =>
-    (initial ?? []).map(({ media, alt }) => ({
+    (initial ?? []).map(({ media, alt, uploadedAt }) => ({
       key: `img-${nextKey++}`,
       preview: media.feed_url,
       status: "ready" as const,
       media,
+      uploadedAt,
       alt,
     })),
   );
@@ -80,7 +84,7 @@ export function useImageDrafts(onReject: (message: string) => void, initial?: { 
     update(key, { status: "uploading", error: undefined });
     try {
       const media = await api.uploadMedia(await shrinkForUpload(file));
-      update(key, { status: "ready", media });
+      update(key, { status: "ready", media, uploadedAt: Date.now() });
     } catch (error) {
       update(key, {
         status: "failed",

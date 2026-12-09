@@ -13,7 +13,7 @@
  * here: it needs the session and shows its own state.
  */
 
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = `shell-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 const MEDIA = `media-${VERSION}`;
@@ -88,7 +88,10 @@ function cacheableRead(url) {
 async function page(request) {
   try {
     const response = await fetch(request);
-    if (response.ok) {
+    // Only the app's own page is the shell: an image or JSON opened in a
+    // tab is a navigation too, and must not replace it.
+    const html = (response.headers.get("Content-Type") ?? "").startsWith("text/html");
+    if (response.ok && html && !response.redirected) {
       const cache = await caches.open(SHELL);
       await cache.put("/", response.clone());
     }

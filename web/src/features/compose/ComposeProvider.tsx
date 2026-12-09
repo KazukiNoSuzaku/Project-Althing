@@ -19,8 +19,9 @@ const ComposeContext = createContext<((options?: ComposeOptions) => void) | null
 
 /** Lets any button open the composer dialog (New post, Reply). */
 export function ComposeProvider({ children }: { children: ReactNode }) {
-  const [options, setOptions] = useState<ComposeOptions | null>(null);
-  const open = useCallback((next: ComposeOptions = {}) => setOptions(next), []);
+  const [options, setOptions] = useState<(ComposeOptions & { opened: number }) | null>(null);
+  // A fresh dialog each time (so a draft that came back while it was open is loaded).
+  const open = useCallback((next: ComposeOptions = {}) => setOptions({ ...next, opened: Date.now() }), []);
   const outbox = useOutbox();
   useEffect(() => outbox.setReopen(open), [outbox, open]);
 
@@ -37,7 +38,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   return (
     <ComposeContext.Provider value={open}>
       {children}
-      {options && <ComposeDialog replyTo={options.replyTo} quote={options.quote} onClose={() => setOptions(null)} />}
+      {options && <ComposeDialog key={options.opened} replyTo={options.replyTo} quote={options.quote} onClose={() => setOptions(null)} />}
     </ComposeContext.Provider>
   );
 }
@@ -87,9 +88,9 @@ function ComposeDialog({ replyTo, quote, onClose }: { replyTo?: PostView; quote?
         close();
       }}
       onClick={(e) => e.target === ref.current && close()}
-      className="m-0 h-dvh max-h-none w-full max-w-none bg-bg text-fg sm:bottom-auto sm:mx-auto sm:mt-[8vh] sm:h-auto sm:max-h-[84vh] sm:max-w-[600px] sm:rounded-lg sm:border sm:border-line"
+      className="m-0 h-dvh max-h-none w-full open:flex open:flex-col max-w-none bg-bg text-fg sm:bottom-auto sm:mx-auto sm:mt-[8vh] sm:h-auto sm:max-h-[84vh] sm:max-w-[600px] sm:rounded-lg sm:border sm:border-line"
     >
-      <div className="flex h-14 items-center border-b border-line px-2">
+      <div className="flex h-14 shrink-0 items-center border-b border-line px-2">
         <button type="button" onClick={close} aria-label="Close" className="icon-btn">
           <X className="size-5" strokeWidth={1.8} />
         </button>

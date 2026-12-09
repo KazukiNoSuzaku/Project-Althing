@@ -40,9 +40,13 @@ export function Avatar({ user, src, className }: AvatarProps) {
       {url ? (
         <img src={url} alt="" className="size-full object-cover" draggable={false} />
       ) : (
-        <span aria-hidden className="text-[36cqw] leading-none tracking-[-0.02em]">
-          {initials(user.display_name) || "?"}
-        </span>
+        // Drawn by CSS (with empty alt text) rather than as text: decoration,
+        // so it never becomes part of a link's or button's name.
+        <span
+          aria-hidden
+          data-initials={initials(user.display_name) || "?"}
+          className="avatar-initials text-[36cqw] leading-none tracking-[-0.02em]"
+        />
       )}
     </span>
   );

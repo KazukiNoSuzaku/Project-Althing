@@ -93,7 +93,6 @@ async fn create_posts(
     AuthUser { user }: AuthUser,
     ApiJson(request): ApiJson<CreatePostsRequest>,
 ) -> Result<(StatusCode, ApiJson<CreatedPosts>), ApiError> {
-    state.limits().posts_per_user.hit(&user.id)?;
     if request.posts.is_empty() {
         return Err(ApiError::BadRequest("Nothing to post.".into()));
     }
@@ -161,6 +160,23 @@ async fn create_posts(
         }
     }
     validator.finish().map_err(ApiError::Validation)?;
+
+    // Charged only for a real publish: an invalid request costs nothing,
+    // and a retry of one that went through (same client_id) only gets the
+    // earlier posts back.
+    let retry = match &request.client_id {
+        Some(client_id) => {
+            state
+                .db()
+                .posts()
+                .client_id_used(&user.id, client_id)
+                .await?
+        }
+        None => false,
+    };
+    if !retry {
+        state.limits().posts_per_user.hit(&user.id)?;
+    }
 
     let ids = state
         .db()

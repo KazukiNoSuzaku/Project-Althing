@@ -80,7 +80,7 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
   const me = useMe();
   const toast = useToast();
   const outbox = useOutbox();
-  const key = draftKey({ replyTo, quote });
+  const key = draftKey({ replyTo, quote, inline: variant === "page" });
 
   // Restore a saved draft once, when the composer opens.
   const [restored] = useState(() => {
@@ -113,7 +113,9 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
   const toDraft = (): Draft => ({
     segments: drafts.map((d) => ({
       text: d.text,
-      images: d.images.flatMap((i) => (i.media && i.status === "ready" ? [{ media: i.media, alt: i.alt }] : [])),
+      images: d.images.flatMap((i) =>
+        i.media && i.status === "ready" ? [{ media: i.media, alt: i.alt, uploadedAt: i.uploadedAt ?? Date.now() }] : [],
+      ),
     })),
     replyPolicy,
   });
@@ -143,11 +145,14 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
         })),
       },
       draft,
-      draftKey: key,
       replyTo: replyTo ?? null,
       quote: quote ?? null,
     });
-    // Remount every segment: clears text and images (and so the saved draft).
+    // Forget the saved draft now: in the dialog, onPosted unmounts this
+    // composer before an autosave of the cleared state could run. Undo and
+    // a refused post give the words back.
+    saveDraft(me.profile.id, key, null);
+    // Remount every segment: clears text and images.
     setSegments([newSegment()]);
     setSnapshots({});
     setActive(0);
@@ -183,7 +188,7 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
 
   return (
     <div
-      className={clsx(variant === "page" && "border-b border-line")}
+      className={clsx(variant === "page" ? "border-b border-line" : "flex min-h-0 flex-1 flex-col")}
       onFocus={() => setFocused(true)}
       onKeyDown={(e: KeyboardEvent) => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -194,7 +199,7 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
     >
       {replyTo && variant === "dialog" && <ReplyContext post={replyTo} />}
 
-      <div className="px-4 pt-4 sm:px-6">
+      <div className={clsx("px-4 pt-4 sm:px-6", variant === "dialog" && "flex-1")}>
         {segments.map((segment, index) => (
           <Segment
             key={segment}
@@ -222,7 +227,15 @@ export function Composer({ replyTo, quote, variant = "page", placeholder, autoFo
       </div>
 
       {showToolbar && (
-        <div className="flex items-center gap-1 px-3 pt-1 pb-3 pl-[68px] sm:pl-[76px]">
+        <div
+          className={clsx(
+            "flex items-center gap-1 px-3 pt-1 pb-3 pl-[68px] sm:pl-[76px]",
+            // In the dialog the tools stay in reach: pinned to the bottom of
+            // the screen on a phone, and above any suggestions list.
+            variant === "dialog" &&
+              "sticky bottom-0 z-40 mt-auto bg-bg pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-sm:border-t max-sm:border-line max-sm:pt-3 max-sm:pl-3",
+          )}
+        >
           <ImagePicker segmentKey={segments[active] ?? ""} disabled={activeDraft.images.length >= MAX_IMAGES} />
           <button
             type="button"
@@ -265,7 +278,8 @@ function ReplyPolicyPicker({ value, onChange }: { value: ReplyPolicyView; onChan
   const Icon = current.icon;
   return (
     <Menu
-      label={`Who can reply: ${current.label}`}
+      // Starts with the visible text ("Everyone can reply"), for voice control.
+      label={`${current.short}: change who can reply`}
       align="start"
       side="top"
       triggerClassName="flex h-9 items-center gap-1.5 rounded-sm px-2 text-[13px] font-medium text-accent-ink hover:bg-accent-soft"
@@ -276,7 +290,8 @@ function ReplyPolicyPicker({ value, onChange }: { value: ReplyPolicyView; onChan
         </>
       }
       items={REPLY_POLICIES.map((policy) => ({
-        label: policy.id === value ? `${policy.label} ✓` : policy.label,
+        label: policy.label,
+        checked: policy.id === value,
         icon: policy.icon,
         onSelect: () => onChange(policy.id),
       }))}

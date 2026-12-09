@@ -216,11 +216,7 @@ export function PostActions({ post, large }: { post: PostView; large?: boolean }
   return (
     <div className={clsx("-ml-2 flex max-w-[460px] items-center justify-between text-muted", large ? "py-1.5" : "mt-1")}>
       <Action
-        label={
-          post.can_reply
-            ? `Reply${post.reply_count ? `, ${post.reply_count}` : ""}`
-            : `Replies limited${post.reply_count ? `, ${post.reply_count}` : ""}`
-        }
+        label={post.can_reply ? "Reply" : "Replies limited"}
         title={post.can_reply ? undefined : replyLimitText(post)}
         count={large ? 0 : post.reply_count}
         disabled={!post.can_reply}
@@ -232,7 +228,7 @@ export function PostActions({ post, large }: { post: PostView; large?: boolean }
       </Action>
 
       <Menu
-        label={reposted ? "Undo repost or quote" : "Repost or quote"}
+        label={withCount(reposted ? "Undo repost or quote" : "Repost or quote", large ? 0 : post.repost_count)}
         align="start"
         triggerClassName={clsx(
           "group flex h-9 items-center gap-1 pr-2 text-[13px] hover:text-repost",
@@ -296,6 +292,11 @@ export function replyLimitText(post: PostView): string {
     : `Only people @${post.author.username} mentioned can reply.`;
 }
 
+/** "Like, 1.2K": the name includes the count shown, as spoken input expects. */
+function withCount(label: string, count: number): string {
+  return count > 0 ? `${label}, ${compactNumber(count)}` : label;
+}
+
 function Action({
   label,
   title,
@@ -322,7 +323,7 @@ function Action({
   return (
     <button
       type="button"
-      aria-label={label}
+      aria-label={withCount(label, count)}
       aria-pressed={pressed}
       title={title}
       disabled={disabled}

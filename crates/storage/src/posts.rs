@@ -235,6 +235,22 @@ impl Posts<'_> {
     }
 
     /// Several posts by ID, in the order given (missing ones skipped).
+    /// Whether this author already published with `client_id` (a retry,
+    /// which [`Posts::create_thread`] answers with the earlier posts).
+    pub async fn client_id_used(
+        &self,
+        author_id: &str,
+        client_id: &str,
+    ) -> Result<bool, StorageError> {
+        let found: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM posts WHERE author_id = ? AND client_id = ?")
+                .bind(author_id)
+                .bind(client_id)
+                .fetch_optional(self.db.read())
+                .await?;
+        Ok(found.is_some())
+    }
+
     pub async fn get_many(
         &self,
         viewer: &str,

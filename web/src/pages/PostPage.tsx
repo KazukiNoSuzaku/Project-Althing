@@ -136,7 +136,8 @@ function FocalPost({ post, connectTop, hasContinuation }: { post: PostView; conn
       <LinkPreview post={post} className="mt-3" />
       <Quote post={post} className="mt-3" />
 
-      <p className="mt-4 text-[14px] text-muted">
+      {/* Timestamp, counts and actions sit between even hairlines, with or without counts. */}
+      <p className="mt-4 pb-3 text-[14px] text-muted">
         <time dateTime={new Date(post.created_at).toISOString()} title={fullTimestamp(post.created_at)}>
           {postTimestamp(post.created_at)}
         </time>
@@ -160,7 +161,7 @@ function PostStats({ post }: { post: PostView }) {
   const shown = stats.filter(([count]) => count > 0);
   if (shown.length === 0) return null;
   return (
-    <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-line py-3 text-[14px] text-muted">
+    <p className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line py-3 text-[14px] text-muted">
       {shown.map(([count, one, many]) => (
         <span key={one}>
           <span className="font-mono font-semibold text-fg tnum">{compactNumber(count)}</span> {count === 1 ? one : many}
